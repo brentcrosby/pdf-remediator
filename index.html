@@ -54,7 +54,8 @@
   <main id="main" class="wrap">
     <div class="intro">
       <div class="title-row"><h1>PDF accessibility remediator</h1></div>
-      <p>Repair or create accessibility tags for supported financial reports. Each export gets a local preflight check.</p>
+      <p>Repair or create accessibility tags for supported financial reports.</p>
+      <button class="button small" data-open="manual">Rebuild a chapter or exhibit</button>
     </div>
     <noscript>Enable JavaScript to process PDFs locally in this browser.</noscript>
     <p id="notice" class="notice" role="alert" hidden></p>
@@ -226,6 +227,19 @@
   </main>
   <footer class="wrap">PDF Remediator · Independent tool with no government affiliation or endorsement.</footer>
 
+  <dialog id="manual" aria-labelledby="manual-title">
+    <div class="dialog-title"><h2 id="manual-title">Rebuild a chapter or exhibit</h2><button class="plain square close" aria-label="Close">×</button></div>
+    <p>Choose a tagged Chapter 16 or Exhibit 12-H original. The app saves an untagged copy and rebuilds the structure using the original reading order. The cover title becomes the H1.</p>
+    <label>Tagged PDF <input type="file" accept=".pdf" id="manual-file"></label>
+    <p id="manual-info"></p>
+    <label class="option" hidden id="art-choice">Artifact all figures (decorative only)<input autocomplete="off" type="checkbox" id="manual-art"></label>
+    <p class="alert" id="art-note" hidden>Screen readers will skip every figure, including any instructions inside them.</p>
+    <div id="manual-figs"></div>
+    <p>Editing removes original content credentials. A local file link to Form FHWA-1273 is replaced only when its matching public link is adjacent. Recheck PDF/UA eligibility after editing.</p>
+    <button class="button primary" id="manual-run" disabled>Strip and rebuild</button>
+    <p id="manual-status" role="status"></p>
+    <div class="group" id="manual-download"></div>
+  </dialog>
   <dialog id="glyph" aria-labelledby="glyph-heading" aria-describedby="glyph-info glyph-help">
     <div class="dialog-title"><h2 id="glyph-heading">Review flagged glyphs</h2><button class="plain square" id="glyph-stop" aria-label="Close without applying changes">×</button></div>
     <p id="glyph-info"></p>

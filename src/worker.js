@@ -1,7 +1,8 @@
+import { manual } from "./manual.js"
 import { inspect, processPDF } from './core.js'
 self.onmessage = async ({ data: { task, bytes, options } }) => {
   try {
-    const output =
+    const output = task === 'manual' ? await manual(bytes,options) :
       task === 'inspect'
         ? await inspect(bytes)
         : await processPDF(bytes, options, (progress, label) => self.postMessage({ progress, label }))

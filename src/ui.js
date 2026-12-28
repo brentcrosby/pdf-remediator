@@ -2,7 +2,7 @@ import { titleParts, formatTitle, validDate } from './titles.js'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { strToU8, zipSync } from 'fflate'
-import { inspect, processPDF } from './engine.js'
+import { inspect, processPDF, rebuildManual } from './engine.js'
 
 GlobalWorkerOptions.workerSrc = pdfWorker
 const byId = id => document.getElementById(id)
@@ -1039,4 +1039,76 @@ function reviewGlyphs(entry) {
   update()
   dialog.showModal()
   list.scrollTop = 0
+}
+
+// Tagged portrait manuals use their own source-guided reconstruction path.
+{
+  const picker=byId('manual-file'), art=byId('manual-art'), figs=byId('manual-figs')
+  const run=byId('manual-run'), status=byId('manual-status'), downloads=byId('manual-download')
+  const info=byId('manual-info'), choice=byId('art-choice')
+  const messageOf=e=>{status.textContent=message(e)}
+  const reset=()=>{downloads.replaceChildren();status.textContent=''}
+  art.onchange=()=>{reset();figs.hidden=art.checked;byId('art-note').hidden=!art.checked}
+  figs.oninput=reset
+  picker.onchange=async()=>{
+    const file=picker.files[0]
+    art.checked=false
+    art.onchange()
+    info.textContent=''
+    figs.replaceChildren()
+    choice.hidden=run.disabled=true
+    if(!file)return
+    picker.disabled=true
+    status.textContent='Reading the original tags…'
+    let task
+    try{
+      const data=await readFile(file)
+      const result=await rebuildManual(data,{inspect:true})
+      info.textContent=result.title+' · Figures found: '+result.figs.length
+      if(result.figs.length){
+        task=getDocument({data,isEvalSupported:false,enableXfa:false,useWorkerFetch:false,useWasm:false,
+          disableAutoFetch:true,wasmUrl:new URL('./decoders/',document.baseURI).href})
+        const pdf=await task.promise
+        for(const [i,f] of result.figs.entries()){
+          const page=await pdf.getPage(f.page+1), viewport=page.getViewport({scale:2})
+          const [a,b,c,d,e,g]=viewport.transform
+          const [l,bottom,r,top]=f.box
+          const [x1,y1,x2,y2]=[a*l+c*bottom+e,b*l+d*bottom+g,a*r+c*top+e,b*r+d*top+g]
+          const canvas=el('canvas')
+          canvas.width=Math.ceil(Math.abs(x2-x1))+48
+          canvas.height=Math.ceil(Math.abs(y2-y1))+48
+          if(canvas.width*canvas.height>5000000)throw Error('Figure too large to preview.')
+          canvas.setAttribute('aria-label','Figure '+(i+1)+' on page '+(f.page+1))
+          await page.render({canvasContext:canvas.getContext('2d'),viewport,
+            transform:[1,0,0,1,24-Math.min(x1,x2),24-Math.min(y1,y2)]}).promise
+          const label=el('label','Figure '+(i+1)+' · Page '+(f.page+1)+' · Alt text')
+          const input=el('textarea')
+          input.value=f.alt
+          input.rows=3
+          label.append(input)
+          figs.append(canvas,label)
+        }
+        choice.hidden=false
+      }
+      status.textContent=''
+      run.disabled=false
+    }catch(e){messageOf(e)}finally{picker.disabled=false;task?.destroy()}
+  }
+  run.onclick=async()=>{
+    reset()
+    const file=picker.files[0], fields=[...figs.querySelectorAll('textarea')]
+    const lock=v=>{for(const c of [picker,run,art,...fields])c.disabled=v}
+    lock(true)
+    status.textContent='Rebuilding tags and checking content associations…'
+    try{
+      const result=await rebuildManual(await readFile(file),{artifact:art.checked,alts:fields.map(f=>f.value)})
+      status.textContent=result.tags+' tags · '+result.links+' linked annotations · '+result.restored+
+        ' recovered content runs. '+result.notes.join(' ')+' Review reading order, figures and links. PDF/UA identification is withheld pending external validation.'
+      for(const [key,suffix] of [['bytes','retagged'],['baseline','stripped']]){
+        const button=el('button','Download '+suffix,'button small')
+        button.onclick=()=>download(result[key],stem(file.name)+'-'+suffix+'.pdf','application/pdf')
+        downloads.append(button)
+      }
+    }catch(e){messageOf(e)}finally{lock(false)}
+  }
 }

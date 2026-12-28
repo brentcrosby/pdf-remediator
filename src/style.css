@@ -312,3 +312,9 @@ dialog h2 { font-size: 20px; }
 #glyph-list input { margin-right:8px; }
 #glyph-list canvas { aspect-ratio:1080/312; margin-top:6px; }
 #glyph-help { font-size:13px; }
+#manual { width:min(92vw,620px); max-height:88vh; }
+#manual-file { max-width:100%; }
+#manual-figs canvas { display:block; width:100%; border:1px solid var(--line); margin:10px 0; }
+#manual-figs textarea { width:100%; display:block; font:inherit; padding:8px; margin:6px 0 18px; }
+#manual-download { flex-wrap:wrap; }
+#manual-status { overflow-wrap:anywhere; }
