@@ -44,6 +44,64 @@ export function sourcePlan(doc,t){
   catch(e){return {title,problem:e.message}}
 }
 
+// Use structure order, not drawing order. Some originals already have a
+// heading for the title, and some start the numbered sections at H1.
+export function chapterLevels(nodes,title,text){
+  const levels=new Map()
+  const first=nodes.find(n=>n.ids.includes('0:0'))
+  const main=nodes.find(n=>n.ids.some(k=>k.startsWith('0:')) &&
+    text(n).replace(/\s/g,'')===title.replace(/\s/g,'')) || first
+  check(main && /^(P|H[1-6]?|Title)$/.test(main.role),'Check the title tag on the first page.')
+  let previous=0,offset
+  for(const n of nodes){
+    if(n===main){
+      levels.set(n,'H1')
+      previous=1
+      continue
+    }
+    if(!/^H[1-6]?$/.test(n.role))continue
+    check(previous,'A heading precedes the document title. Review reading order.')
+    const number=text(n).match(/^16\s*((?:\.\s*\d+)+)/)
+    const original=Number(n.role.slice(1))||2
+    offset??=2-original
+    const target=number ? number[1].split('.').length : original+offset
+    previous=Math.min(6,previous+1,Math.max(2,target))
+    levels.set(n,'H'+previous)
+  }
+  return levels
+}
+
+function verifyLevels(nodes){
+  let previous=0
+  for(const n of nodes){
+    if(!/^H\d*$/.test(n.role))continue
+    const level=Number(n.role.slice(1))
+    check(level>=1&&level<=6&&level<=previous+1,
+      'Heading nesting failed after export. Review '+(previous?'H'+previous+' to ':'')+n.role+'.')
+    previous=level
+  }
+}
+
+// A leading L directly under L has no preceding item to own it. Split
+// these runs into adjacent lists, keeping real LBody sublists intact.
+function splitLists(ctx,copy){
+  for(const {d,ref,n} of copy.values()){
+    if(n.role!=='L'||n.kids[0]?.role!=='L')continue
+    const parent=raw(d,'P'),container=ctx.lookup(parent)
+    const siblings=list(get(container,'K')),items=list(get(d,'K'))
+    const at=siblings.indexOf(ref)
+    check(at>=0&&['Sect','LBody','Div','Document','TD','TH'].includes(name(get(container,'S'))),
+      'Unexpected nested list. Review list ownership.')
+    let count=0
+    while(count<items.length&&name(get(ctx.lookup(items[count]),'S'))==='L')count++
+    const leading=items.slice(0,count)
+    for(const child of leading)ctx.lookup(child).set(N('P'),parent)
+    if(count<items.length)d.set(N('K'),ctx.obj(items.slice(count)))
+    else check(d.keys().every(k=>['/K','/P','/S','/Type'].includes(String(k))),'List wrapper carries additional information.')
+    container.set(N('K'),ctx.obj([...siblings.slice(0,at),...leading,...siblings.slice(at+(count===items.length?1:0))]))
+  }
+}
+
 export async function manual(doc,t,plan,options){
   const ctx=doc.context,pages=doc.getPages(),chapter=plan.title.startsWith('Chapter')
   const strip=options.mode==='strip'
@@ -86,6 +144,11 @@ export async function manual(doc,t,plan,options){
   const pageIndex=new Map(pages.map((p,i)=>[p.ref,i]))
   const copy=new Map(),owners=new Map(),ann=new Map(),marks=new Map(),absent=[]
   const headings=[]
+  const levels=chapter ? chapterLevels(t.nodes,plan.title,n=>n.ids.map(key=>{
+    const [i,id]=key.split(':')
+    const part=original[i].match(new RegExp('/MCID\\s*'+id+'\\b[^>]*>>\\s*BDC([\\s\\S]*?)EMC'))
+    return part ? label(part[1]) : ''
+  }).join(' ').trim()) : new Map()
   for(const n of t.nodes){
     if(options.artifact&&n.role==='Figure'){
       check(n.ids.length&&!n.kids.length,'A nested figure needs individual review.')
@@ -93,6 +156,7 @@ export async function manual(doc,t,plan,options){
     }
     const d=n.d.clone(ctx)
     drop(d,'K','P')
+    if(levels.has(n))d.set(N('S'),N(levels.get(n)))
     const ref=ctx.register(d)
     copy.set(n.ref,{ref,d,n})
   }
@@ -149,16 +213,14 @@ export async function manual(doc,t,plan,options){
       let part=s.slice(start,end)
       if(n){
         const item=copy.get(n.ref)
-        let role=n.role
-        if(chapter&&role==='H2')role='H3'
-        if(chapter&&role==='H1')role='H2'
-        if(i===0&&id===0&&['P','H1'].includes(n.role))role='H1'
+        let role=levels.get(n)||n.role
+        if(!chapter&&i===0&&id===0&&['P','H1'].includes(n.role))role='H1'
         if(!chapter&&role==='P'&&id<8){
           const close=s.indexOf('EMC',end)
           const text=close>end?label(s.slice(end,close)):''
           if(sections.test(text)){role='H2';headings.push({i,text})}
         }
-        if(role!==n.role){
+        if(role!==n.role||levels.has(n)){
           item.d.set(N('S'),N(role))
           part='/'+role+part.slice(args[0].raw.length)
         }
@@ -190,6 +252,7 @@ export async function manual(doc,t,plan,options){
   }
   root.set(N('K'),kids(raw(t.root,'K'),rootRef))
   for(const {ref,d,n} of copy.values())d.set(N('K'),kids(raw(n.d,'K'),ref,pageIndex.get(raw(n.d,'Pg'))))
+  if(chapter)splitLists(ctx,copy)
   // Match orphaned continuation runs by physical order and original role.
   const last=new Map()
   for(const [key,{i,id,tag}] of marks){
@@ -294,5 +357,7 @@ export async function manual(doc,t,plan,options){
   const result=await load(bytes),tree=inspectTree(result)
   check(tree.byMC.size===marks.size&&tree.ann.size===ann.size&&Object.values(tree.problems).every(v=>!v),'Rebuilt structure did not verify.')
   check(tree.nodes.filter(n=>n.role==='H1').length===1,'Check title heading in source.')
+  verifyLevels(tree.nodes)
+  if(chapter)check(!tree.nodes.some(n=>n.role==='L'&&n.parent?.role==='L'),'Unresolved nested list.')
   return {bytes,baseline,notes,links:ann.size,restored:absent.length,tags:tree.nodes.length,figures:figs.length}
 }

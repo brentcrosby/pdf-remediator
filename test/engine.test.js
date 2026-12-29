@@ -523,3 +523,14 @@ test('printed arithmetic is advisory while glyph and fiscal errors still block i
   report.preflight.stats.unmatchedAmountRuns = 1
   assert.equal(uaDecision(report).status, 'withheld')
 })
+
+test('a pre-tagged title followed by H2 or H3 never skips H2 on rebuild', async () => {
+  const {chapterLevels} = await import('../src/manual.js')
+  for (const roles of [['P','H1','H2'], ['H1','H2','H3'], ['H1','H3','H4']]) {
+    const nodes = roles.map((role,i)=>({role,ids:[i+':0']}))
+    const text = n => ['Title','16.1 First','16.1.1 Next'][nodes.indexOf(n)]
+    for (const read of [text,()=> '']) {
+      assert.deepEqual([...chapterLevels(nodes,'Title',read).values()], ['H1','H2','H3'])
+    }
+  }
+})
