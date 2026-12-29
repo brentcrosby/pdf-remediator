@@ -54,7 +54,7 @@ export function features(doc) {
 
 export function diagnostics(doc, tree, format) {
   const f = features(doc), form = get(doc.catalog, 'AcroForm')
-  const label = format === 'unknown' ? 'Layout not recognized' : 'Layout recognized'
+  const label = format === 'unknown' ? 'General layout' : 'Layout recognized'
   const state = (value, used) => !value ? 'absent' : used ? 'present' : 'empty'
   return [
     'PDF Remediator v0.9.0 · ' + label + ' · ' + (tree.root ? 'tag tree present' : 'untagged'),

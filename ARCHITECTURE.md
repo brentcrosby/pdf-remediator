@@ -10,7 +10,7 @@ Alternatives considered included [qpdf](https://github.com/qpdf/qpdf) compiled t
 
 ## Folder imports
 
-The file picker accepts multiple PDFs or a directory. Folder drops use the browser directory reader when available. Each directory is read until it yields an empty batch. The app keeps the selected files in memory and omits parent paths from the ZIP. Auto routes each file by its original tag status, with template detection and table reconstruction enabled. It never chains Strip into a repair. The worker runs one PDF at a time. Original names are the default. The ZIP uses generated folders to separate duplicate names after case folding and Unicode normalization. A later run starts a fresh ZIP selection even when a skipped file still has an earlier individual download.
+The file picker accepts multiple PDFs or a directory. Folder drops use the browser directory reader when available. Each directory is read until it yields an empty batch. The app keeps the selected files in memory and omits parent paths from the ZIP. Auto selects a workflow for each file using layout and original tag status. Repair keeps the original structure available. The worker runs one PDF at a time. Original names are the default. The ZIP uses generated folders to separate duplicate names after case folding and Unicode normalization. A later run starts a fresh ZIP selection even when a skipped file still has an earlier individual download.
 
 ## Pipeline
 
@@ -77,3 +77,13 @@ The engine matches table cells to printed column positions, checking both the le
 Testing uses public documents and generated fixtures. A different layout, reporting cycle or Acrobat version can change the content stream. Arbitrary CMaps, general OCR, complex script shaping, arbitrary Form XObjects, rotated text and partial history records split across pages remain outside the supported templates. Unrecognized layouts and figures stop export for manual review. A newly introduced meaningful figure needs an author-provided description. Decorative handling assumes the supported reports and cannot judge visual intent. Strip supports a wider set of page sizes and fonts but rejects structures whose semantics cannot safely be separated, including structure-level ActualText. Stream-level semantic properties are retained.
 
 The project applies the [Matterhorn Protocol 1.1](https://pdfa.org/wp-content/uploads/2021/04/Matterhorn-Protocol-1-1.pdf), [W3C PDF6](https://www.w3.org/WAI/WCAG21/Techniques/pdf/PDF6) and [PDF11](https://www.w3.org/WAI/WCAG21/Techniques/pdf/PDF11) as review references. Structural checks and successful rendering cannot establish meaningful reading order, correct OCR, accurate link purpose, sufficient contrast or reliable screen reader output.
+
+## General processing
+
+Auto tries the existing layout and tagged-source rules first. Only an unknown layout is offered to the general reader in `src/general.js`. A failure on a recognized layout never triggers a second, less restrictive export. General also appears as a separate filter for mixed queues.
+
+Inspection returns local title candidates, figure bounds, descriptions and any blocking problem. The selected heading refers to an original structure node or visible line. The metadata title is independent. Figures need descriptions or an explicit per-document decision to treat all as decorative.
+
+For tagged inputs, the worker keeps reading order and existing content associations, corrects heading levels, rebuilds the reverse index from page content and annotation references, and updates simple table attributes. A missing annotation owner requires a unique match to a complete text span. Only isolated, confidently recognized pagination or confirmed decorative figures may be detached. Ambiguous structural or content references stop export.
+
+For untagged inputs, the worker orders horizontal text by baseline and position, groups list entries, and looks for a styled header followed by at least two aligned rows. It retains empty interior slots. Ambiguous columns, unsupported drawings and scans require review. The standard structure writer assigns content IDs, table attributes and link references. A fresh parse checks structure, text positions and associations. All exports undergo local preflight. General neither deletes flagged glyphs nor adds PDF/UA identification.

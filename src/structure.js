@@ -51,7 +51,7 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
         )
       })
       const label = linkLabel(
-        uri,
+        options.mode === 'general' ? '' : uri,
         name(get(dict, 'Contents')) ||
           matches
             .map((m) => m.text)
@@ -383,7 +383,7 @@ function checkDrawing(t, page, resources) {
 }
 function markPage(doc, p, page, options, report) {
   for (const t of page.paint) {
-    if (!checkDrawing(t, page, p.node.Resources()))
+    if (!t.generalRule && !checkDrawing(t, page, p.node.Resources()))
       throw Error(
         'Page ' + (t.page + 1) + ' contains an unexpected image or drawing. Review it for alternative text.'
       )
@@ -455,6 +455,7 @@ function setAttributes(ctx, n, report) {
     report.staleAttributesRemoved += removed
     report.tagsWithAttributeRepairs++
   }
+  if (n.box) attrs.push(ctx.obj({O:'Layout',BBox:n.box,Placement:'Block'}))
   const table = { O: 'Table' }
   if (n.id) n.d.set(N('ID'), PDFString.of(n.id))
   if (n.rowSpan) table.RowSpan = n.rowSpan
@@ -463,11 +464,11 @@ function setAttributes(ctx, n, report) {
   if (n.headers) table.Headers = n.headers.map((x) => PDFString.of(x))
   if (n.summary) table.Summary = str(n.summary)
   if (Object.keys(table).length > 1) attrs.push(ctx.obj(table))
-  if (n.role === 'L') attrs.push(ctx.obj({ O: 'List', ListNumbering: 'Decimal' }))
+  if (n.role === 'L') attrs.push(ctx.obj({ O: 'List', ListNumbering: n.numbering || 'Decimal' }))
   if (attrs.length) n.d.set(N('A'), attrs.length === 1 ? attrs[0] : ctx.obj(attrs))
   else drop(n.d, 'A')
 }
-function makeTree(ctx, entries, named = false) {
+export function makeTree(ctx, entries, named = false) {
   const val = named ? 'Names' : 'Nums'
   if (named) entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const groups = []
@@ -542,6 +543,7 @@ export function writeStructure(doc, parsed, plan, tree, options, report) {
     drop(d, 'ID', 'C', 'Pg', 'Ref', 'R', 'ADBE_FT', 'NS', 'Phoneme', 'PhoneticAlphabet')
     d.set(N('Type'), N('StructElem'))
     d.set(N('S'), N(n.role))
+    if (n.role === 'Figure' && n.alt) d.set(N('Alt'), str(n.alt))
     d.set(N('P'), n.parent?.ref || rootRef)
     if (n.id) ids.push([n.id, n.ref])
     if (n.items.length && n.items[0].page === n.items.at(-1).page) d.set(N('Pg'), pages[n.items[0].page].ref)

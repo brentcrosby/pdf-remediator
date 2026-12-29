@@ -119,6 +119,11 @@
               <span id="share-help">Replaces custom titles using each file’s own document type.</span>
               <div id="share-status" role="status"></div>
             </div>
+            <div id="main-heading" hidden>
+              <label for="title-source">Main heading (H1)</label>
+              <select id="title-source" aria-describedby="heading-help"></select>
+              <p id="heading-help">Choose the visible title. Check the selection against the original preview.</p>
+            </div>
             <label for="pdf-title">Final PDF title</label>
             <input type="text" id="pdf-title" placeholder="Leave blank for automatic settings" spellcheck="false" autocomplete="off" aria-describedby="title-help">
             <p id="title-help"></p>
@@ -171,7 +176,11 @@
             <legend>Processing mode</legend>
             <label class="mode">
               <input type="radio" name="mode" value="auto" checked>
-              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Choose the tagging method for each PDF based on its layout and existing tags.</span></span>
+              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Detect each layout and use General for unfamiliar PDFs.</span></span>
+            </label>
+            <label class="mode">
+              <input type="radio" name="mode" value="general">
+              <span><span class="mode-title">General</span><span class="description">Process unfamiliar layouts only. Repair existing tags or tag simple text documents.</span></span>
             </label>
             <label class="mode">
               <input type="radio" name="mode" value="repair">
@@ -238,6 +247,8 @@
   <dialog id="guide" aria-labelledby="guide-title">
     <div class="dialog-title"><h2 id="guide-title">User guide</h2><button class="plain square close" aria-label="Close"><svg class="icon"><use href="#cross"/></svg></button></div>
     <p>Choose PDFs or a folder, including subfolders. Files stay on this device. <strong>Auto</strong> checks each file separately and flags unsupported layouts.</p>
+    <p><strong>General</strong> runs automatically on unfamiliar layouts. Select it directly to process just those files. Check Main heading (H1) and Review figures before processing. A title field updates metadata separately. Missing titles or descriptions need a selection before the file can run.</p>
+    <p>For tagged PDFs, General keeps the original reading order, repairs headings and parent references, and checks tables and links. For untagged PDFs, it uses line positions, font sizes and spacing. Review every inferred table, list and repeated page element. Scans need OCR. Complex columns, forms and uncertain links may need initial tagging or repair in Acrobat. General exports require external validation.</p>
     <p>Some layouts need the original tags to rebuild reading order. For these files, Auto uses a fixed set of repairs for the structure, headings and links. Editing removes original content credentials. A local file link may be replaced by its matching adjacent web link. Results includes a separate untagged copy. Verify the rebuilt PDF externally before adding PDF/UA identification.</p>
     <p>When <strong>Review figures</strong> appears, expand it to check descriptions. Only artifact all figures if every figure in that file is decorative.</p>
     <p>Edit the suggested title or enter your own. When available, Apply city and date to all uses each eligible file’s own document type. The printed cover stays unchanged.</p>

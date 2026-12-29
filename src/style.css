@@ -312,3 +312,7 @@ dialog h2 { font-size: 20px; }
 #figures .option { margin-top:12px; }
 #manual-figs canvas { display:block; width:100%; border:1px solid var(--line); margin:10px 0; }
 #manual-figs textarea { width:100%; display:block; font:inherit; padding:8px; margin:6px 0 18px; }
+#main-heading { margin: 10px 0 14px; min-width: 0; }
+#main-heading label { display:block; font-weight:600; font-size:13px; margin-bottom:6px; }
+#heading-help { margin-top:6px; color:var(--muted); font-size:12.5px; }
+#title-source { text-overflow:ellipsis; }

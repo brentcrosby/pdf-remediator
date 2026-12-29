@@ -25,7 +25,7 @@ export async function load(bytes) {
   if (!doc.getPageCount() || doc.getPageCount() > 400) throw Error('Select a PDF with 1–400 pages.')
   return doc
 }
-export function preflight(doc, strip) {
+export function preflight(doc, strip, retainActual = false) {
   const c = doc.catalog
   if (get(c, 'Perms') || list(get(get(c, 'AcroForm'), 'Fields')).length || get(get(c, 'AcroForm'), 'XFA'))
     throw Error('Signed documents and interactive forms are outside the safe processing scope.')
@@ -37,7 +37,7 @@ export function preflight(doc, strip) {
   if (f.names < 0) throw Error('The attachment index is malformed. Check Embedded Files in Acrobat.')
   if (f.portfolio)
     throw Error('This PDF is a portfolio. Open the individual report inside it and select that PDF.')
-  if (f.actual)
+  if (f.actual && !retainActual)
     throw Error('A structure element supplies ActualText. Preserve the replacement text in Acrobat.')
   for (const [, obj] of f.forms) {
     if (raw(obj.dict, 'StructParents') || /\/MCID\b/.test(decode(obj)))
@@ -164,7 +164,7 @@ export function inspectTree(doc) {
   walk(raw(root, 'K'))
   return { root, nodes, byMC, ann, problems }
 }
-export async function inspect(bytes, sourcePlan) {
+export async function inspect(bytes, sourcePlan, generalInfo) {
   const doc = await load(bytes)
   let format = 'unknown'
   try {
@@ -175,7 +175,8 @@ export async function inspect(bytes, sourcePlan) {
   const tree = inspectTree(doc)
   const plan = format === 'unknown' ? sourcePlan?.(doc,tree) : null
   if (plan) format = 'structured'
-  return { ...(plan && {plan}), format, tagged: !!tree.root, tags: tree.nodes.length, pages: doc.getPageCount(), diagnostics: diagnostics(doc, tree, format) }
+  const general = format === 'unknown' && generalInfo?.(doc,tree)
+  return { ...(general && {general}), ...(plan && {plan}), format, tagged: !!tree.root, tags: tree.nodes.length, pages: doc.getPageCount(), diagnostics: diagnostics(doc, tree, format) }
 }
 // Replace only the four document properties. Preserve other schemas, namespace
 // declarations, packet padding, and embedded descriptions byte for byte.

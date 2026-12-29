@@ -13,11 +13,18 @@ You can also select individual PDFs. Inspect the original pages and the detected
 | Mode | When to use it | What changes |
 | --- | --- | --- |
 | Repair existing tags | Recommended starting point for an Acrobat-tagged copy | Compares old associations to the layout, reuses compatible elements and corrects mismatched regions. Refreshes page markup and reverse indexes. |
-| Auto | A mixed batch | Detects each cover and routes by tag status. Always reconstructs tables. Never strips a tagged input. |
+| Auto | A mixed batch | Routes each document to the matching workflow. Unfamiliar layouts use General. |
+| General | Unfamiliar layouts only | Repairs an existing tree or builds a new one from simple horizontal text, lists and regular tables. |
 | Full auto-tagging | Experimental. Use an untagged file. | Derives a new structure from original text and graphic operations. |
 | Strip tags | Creates a separate testing baseline | Removes structure, marked-content identifiers, reverse associations and previous PDF/UA identification. The result is deliberately inaccessible. |
 
-**PDF/UA-1 identification is part of the normal download.** Leave all nine remediation options on. Each Repair or Full export removes inherited claims and checks its new structure. Eligible files get a fresh XMP identifier automatically. The result panel and JSON explain the decision per file, including in batches. Strip, limited repair and partial configurations never add an identifier. If checks block identification, the verified repair is still available when safe.
+### General processing
+
+Leave **Auto** selected for mixed folders. **General** processes only unfamiliar files. Select a file to confirm the **Main heading (H1)** from its original text. Use **Review figures** to supply descriptions. Mark all figures decorative only when none conveys information. A separate title field controls metadata. A missing choice blocks that file while others can continue.
+
+General preserves the reading order in a tagged file. On untagged pages it infers top-to-bottom order and uses typography, location and alignment. Review headings, list boundaries, table associations, figure meaning, recurring margins and links. Scans need OCR. Complex columns, uncertain drawings, forms, unsupported encodings and unresolved link targets can require Acrobat first. General skips automatic glyph removal and PDF/UA identification. Check local issues and run your independent validators before distribution.
+
+**PDF/UA-1 identification is part of eligible downloads.** Leave all nine remediation options on. Each Repair or Full export removes inherited claims and checks its new structure. Eligible files get a fresh XMP identifier automatically. The result panel and JSON explain the decision per file, including in batches. Strip, limited repair and partial configurations never add an identifier. If checks block identification, the verified repair is still available when safe.
 
 The identifier is a conformance claim. Local checks alone cannot establish accessibility. Keep exports in testing until the technical and human reviews are complete. **Acrobat Pro and PAC 3 verification remain outstanding.** See [the test guide](TESTING.md) for official report links, the matched trial, remaining checks and finalization.
 
@@ -80,7 +87,7 @@ For a new public GitHub repository, **bash scripts/create-pages.sh** uses the ac
 
 ## Settings and limits
 
-- Automatic detection checks the cover. Manual selection requires corroborating report text and layout. A mismatch stops export. Auto selects the template separately for each document and uses the experimental Full route only for untagged inputs.
+- Auto checks the layout and original tags for each PDF. A recognized document that fails a safety check stays in its original workflow.
 - Default repair reconciles all known sections. Turning off table reconstruction in Repair selects a limited pass. It keeps the existing tag tree and page streams, handles an isolated main heading, summaries for exactly matched tables, existing link descriptions and document settings. It cannot fix a faulty grid or replace missing content associations. Full requires table reconstruction.
 - One H1 remains mandatory when optional heading corrections are off. Turning off reading-order correction uses source section order while keeping the title first and rows coherent. Disabled options can leave incomplete results. Use the defaults for comparison.
 - Match failures stop the affected file and allow the rest of the batch to continue. Unknown figures, unrecognized grids and layouts, split amounts, new encodings and complex input types may require Acrobat. No OCR engine, font replacement, external link checking or automatic visual contrast assessment is included.

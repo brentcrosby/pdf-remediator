@@ -20,8 +20,9 @@ import { scan } from './check.js'
 import { finishUa, verifyIdentification } from './ua.js'
 import { normalizeCID, verifyPreservedResources } from './features.js'
 import { inspect as inspectDocument } from './document.js'
+import { generalInfo, generalPDF } from './general.js'
 import { manual, sourcePlan } from './manual.js'
-export const inspect = bytes => inspectDocument(bytes, sourcePlan)
+export const inspect = bytes => inspectDocument(bytes, sourcePlan, generalInfo)
 
 // The remediator mutates a separate in-memory document. Always rescan the
 // original bytes and the serialized copy rather than trusting the repair plan.
@@ -217,10 +218,17 @@ export async function processPDF(bytes, opts = {}, onProgress = () => {}) {
   if (/[\x00-\x1f\ufffe\uffff\ud800-\udfff]/u.test(custom)) throw Error('Use a single line of valid text for the PDF title.')
   options.customTitle = custom
   options.summaryTitle = options.summaries && options.summaryStyle !== 'automatic' ? custom : ''
-  if (!['strip', 'repair', 'full', 'rebuild'].includes(mode)) throw Error('Unknown processing mode.')
+  if (!['strip', 'repair', 'full', 'rebuild', 'general'].includes(mode)) throw Error('Unknown processing mode.')
   onProgress(0.02, 'Inspecting the original PDF')
   const doc = await load(bytes),
     tree = inspectTree(doc)
+  if (mode === 'general') {
+    const result = await generalPDF(doc, tree, options, onProgress)
+    result.bytes = await auditCopies(bytes, result.bytes, result.report, onProgress)
+    result.report.timeMs = Math.round(performance.now() - start)
+    onProgress(1, 'General export ready for review')
+    return result
+  }
   const plan = (strip || mode === 'rebuild') && sourcePlan(doc, tree)
   if (mode === 'rebuild' && !plan) throw Error('Cannot verify the original layout.')
   if (plan) {

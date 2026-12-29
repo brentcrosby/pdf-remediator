@@ -171,7 +171,7 @@ function textFont(dict) {
     throw Error(
       'Unsupported font encoding. Expected WinAnsi or a supported two-byte identity mapping.'
     )
-  const standard = !widths && /^Helvetica(-Bold)?$/.test(base) ? Font.load(base) : null
+  const standard = !widths && /^(?:Helvetica(?:-Bold|-Oblique|-BoldOblique)?|Times-(?:Roman|Bold|Italic|BoldItalic)|Courier(?:-Bold|-Oblique|-BoldOblique)?)$/.test(base) ? Font.load(base) : null
   const cmap = new Map(),
     unicode = get(dict, 'ToUnicode')
   if (unicode)
@@ -315,6 +315,8 @@ export function readPage(page, index, strip = false, review = null) {
         height: m[3] * st.size,
         width: inkEnd * m[0],
         text,
+        bold: /bold|black|demi/i.test(String(get(st.dict,'BaseFont'))),
+        artifact: marks.some(m=>m.artifact),
         old: previous(),
         invisible: st.tr === 3,
         block,
@@ -378,7 +380,7 @@ export function readPage(page, index, strip = false, review = null) {
       }
       if (mcid != null) markedCount++
       if (keep.length) block++
-      marks.push({ mcid, keep: keep.length })
+      marks.push({ mcid, keep: keep.length, artifact:a[0]==='/Artifact' })
       edits.push({ start, end, replace: keep.length ? '/Span << ' + keep.join(' ') + ' >> BDC' : '' })
     } else if (op === 'EMC') {
       if (!marks.length) throw Error('Unbalanced marked content.')
@@ -397,6 +399,13 @@ export function readPage(page, index, strip = false, review = null) {
           if (!stack.length) throw Error('Unbalanced graphics state.')
           st = stack.pop()
           break
+        case 'gs': {
+          const gs = get(get(resources,'ExtGState'), a[0].slice(1))
+          if (!gs || gs.keys().some(k => !['/Type','/BM','/ca','/CA','/LW','/LC','/LJ','/ML','/D','/SA'].includes(String(k))) ||
+              ['ca','CA'].some(k => raw(gs,k) && get(gs,k)?.asNumber?.() !== 1))
+            throw Error('An external graphics state affects content visibility or text. Review manually.')
+          break
+        }
         case 'cm':
           st.ctm = mul(st.ctm, num)
           break
@@ -468,7 +477,7 @@ export function readPage(page, index, strip = false, review = null) {
         case 'B*':
         case 'b':
         case 'b*': {
-          const obj = { page: index, op, name: a[0], matrix: st.ctm, old: previous() }
+          const obj = { page: index, op, name: a[0], matrix: st.ctm, old: previous(), artifact:marks.some(m=>m.artifact) }
           const from = op === 'Do' ? start : pathStart
           if (from == null || edits.at(-1)?.end > from) throw Error('Cannot isolate this drawing path.')
           obj.path = source.slice(from, end)

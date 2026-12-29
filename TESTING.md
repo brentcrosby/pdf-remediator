@@ -142,3 +142,9 @@ An offline Chromium run with other tests running concurrently gave the following
 | Full from stripped | 12.86 s | 1.59 s |
 
 All 38 Node tests in the earlier two-format run passed. The browser suite exercised the self-contained Pages build in Chromium and Playwright WebKit. An offline Chromium session produced all six test exports. Browser tests checked the file fingerprints, preflight filters and downloads. Synthetic fixtures also exercised the separate observation fields and batch isolation. The tested Chromium interface states had no detected axe-core violations. WebKit on Linux provides additional browser coverage. Native Safari, Edge, desktop screen readers and actual Adobe auto-tags still need field testing. Output PDF semantics must be checked separately from the web interface.
+
+## General mode regression
+
+Run `node --test test/general.test.js` or `npm test`. The suite creates documents in memory. It covers a tagged and untagged round trip, heading jumps, retained blank cells and amounts, table scope, repeated margins, reverse index repair and a link added after tagging. It also checks that ambiguous columns, missing title selections and pages without readable text cannot silently pass.
+
+For a browser check, combine an unfamiliar tagged PDF, an untagged single-column PDF and a recognized document. Confirm that General processes the unfamiliar pair and Auto selects all three. Check the H1 selector, try per-file figure descriptions, and compare the ZIP with the list of successful results. Reprocess after changing any choice. Verify text, reading order, headings, figures, tables, link destinations, tab order and page appearance. General intentionally omits the PDF/UA identifier. Use independent validators and human review for each new layout.
