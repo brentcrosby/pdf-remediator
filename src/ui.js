@@ -2,7 +2,7 @@ import { titleParts, formatTitle, validDate } from './titles.js'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { strToU8, zipSync } from 'fflate'
-import { inspect, processPDF, rebuildManual } from './engine.js'
+import { inspect, processPDF } from './engine.js'
 
 GlobalWorkerOptions.workerSrc = pdfWorker
 const byId = id => document.getElementById(id)
@@ -22,8 +22,8 @@ function icon(name) {
   return node
 }
 const formats = { line: 'Line Item', lump: 'Lump Sum Backup', item: 'Lump Sum Item', unknown: 'Unknown format' }
-const modes = { repair: 'Repair existing tags', full: 'Full auto-tagging', strip: 'Strip tags' }
-const suffix = { repair: 'repaired', full: 'fully-tagged', strip: 'stripped' }
+const modes = { rebuild: 'Rebuild tags', repair: 'Repair existing tags', full: 'Full auto-tagging', strip: 'Strip tags' }
+const suffix = { rebuild: 'rebuilt', repair: 'repaired', full: 'fully-tagged', strip: 'stripped' }
 const options = {
   running: 'Artifact repeated headers and footers',
   numbers: 'Artifact page numbers',
@@ -45,9 +45,8 @@ async function readFile(file) {
   return new Uint8Array(await file.arrayBuffer())
 }
 const mode = () => document.querySelector('[name="mode"]:checked').value
-const routeMode = (entry, choice) => choice === 'auto' ? (entry.info.tagged ? 'repair' : 'full') : choice
-let preferredTemplate = 'auto'
-byId('template').onchange = event => { preferredTemplate = event.target.value }
+const routeMode = (entry, choice) => choice === 'auto' ?
+  entry.info.plan ? 'rebuild' : entry.info.tagged ? 'repair' : 'full' : choice
 const autoGlyphs = byId('auto-glyphs')
 autoGlyphs.onchange = () => {
   for (const entry of queue) entry.removals = null
@@ -95,11 +94,16 @@ byId('settings').onchange = () => {
   refresh()
 }
 
-// Leave detection of unsupported layouts to the engine. A template override
-// is a hint, never permission to skip its structural checks.
 function incompatible(entry, choice) {
   if (!entry.info) return entry.error || 'Inspecting…'
-  if (choice === 'auto' && entry.info.format === 'unknown') return 'Format not recognized. Check the cover before choosing a template manually.'
+  if (choice === 'strip') return ''
+  if (entry.info.plan) {
+    if (entry.info.plan.problem) return entry.info.plan.problem
+    if (choice !== 'auto') return 'Use Auto to rebuild this PDF from its original reading order.'
+    if (!entry.artifact && entry.alts.some(text => !text.trim())) return 'Open Review figures and add missing descriptions.'
+    return ''
+  }
+  if (entry.info.format === 'unknown') return 'Layout not recognized. Automatic tagging is unavailable for this file.'
   if (choice === 'repair' && !entry.info.tagged) return 'Untagged. Use Auto or Full auto-tagging, or tag in Acrobat first.'
   if (choice === 'full' && entry.info.tagged) return 'Already tagged. Use Auto or Repair, or import a stripped copy.'
   return ''
@@ -195,8 +199,8 @@ function fillTitle(entry) {
 }
 function suggestTitle(entry) {
   const format = entry.info.format
-  entry.parts = titleParts(entry.file.name, formats[format] && format !== 'unknown' ? formats[format] : '')
-  entry.title = formatTitle(entry.parts)
+  entry.parts = entry.info.plan ? null : titleParts(entry.file.name, formats[format] && format !== 'unknown' ? formats[format] : '')
+  entry.title = entry.info.plan?.title || formatTitle(entry.parts)
   if (entry === selected) fillTitle(entry)
 }
 byId('reset-title').onclick = () => {
@@ -227,13 +231,15 @@ byId('share-title').onclick = () => {
   updateTitle()
   const skipped = queue.length - count
   byId('share-status').textContent = 'Updated ' + count + ' titles for ' + city + ' · ' + date +
-    (skipped ? '. Skipped ' + skipped + ' without a report type.' : '')
+    (skipped ? '. Skipped ' + skipped + ' without a document type.' : '')
 }
 function titleSettings(entry) {
   return { customTitle: entry.title?.trim() || '', summaryStyle: entry.summaryStyle || 'title' }
 }
 function titleChanged(entry) {
   if (!entry.output || entry.output.report.mode === 'strip') return false
+  if (entry.output.report.mode === 'rebuild' &&
+      (entry.figureSettings !== figureSettings(entry) || entry.output.report.options.metadata !== preferences.metadata)) return true
   const opts = entry.output.report.options
   const {customTitle, summaryStyle} = titleSettings(entry)
   return opts.metadata && (customTitle !== opts.customTitle ||
@@ -245,16 +251,19 @@ function showTitleSettings() {
   titleInput.disabled = busy || !active || !selected?.info
   for (const field of Object.values(partFields)) field.disabled = titleInput.disabled
   byId('reset-title').disabled = titleInput.disabled
-  byId('batch-title').hidden = queue.length < 2
+  const guided = !!selected?.info?.plan
+  byId('title-editor').querySelector('.title-parts').hidden = guided
+  byId('batch-title').hidden = guided || queue.filter(e=>e.parts).length < 2
   byId('share-title').disabled = titleInput.disabled || reading ||
     !partFields.city.value.trim() || !validDate(partFields.date.value)
   titleSummaries.disabled = busy
   byId('title-file').textContent = selected?.file.name || ''
-  byId('summary-choice').hidden = !active || !preferences.summaries || !titleInput.value.trim()
+  byId('summary-choice').hidden = guided || !active || !preferences.summaries || !titleInput.value.trim()
   const incomplete = selected?.parts && !formatTitle(selected.parts) && !titleInput.value.trim()
   byId('title-help').textContent = !active ? 'Enable Update metadata in Remediation options to set a title.' :
-    incomplete ? 'Check the place, report type and date or enter a final title. A blank title uses the usual PDF settings.' :
-      'Sets the description and keywords too. Editing a part rebuilds the title without changing the template.'
+    guided ? 'The visible title becomes the main heading. Editing this field changes the PDF metadata.' :
+    incomplete ? 'Check the place, document type and date or enter a final title. A blank title uses the usual PDF settings.' :
+      'Sets the description and keywords too. Editing a part rebuilds the title without changing how the file is processed.'
   byId('title-change').hidden = !selected || !titleChanged(selected)
 }
 titleInput.oninput = titleSummaries.onchange = updateTitle
@@ -269,6 +278,7 @@ function updateTitle() {
 
 function refresh() {
   showTitleSettings()
+  refreshFigures()
   refreshDiagnostics()
   const count = queue.length
   const choice = mode()
@@ -284,9 +294,9 @@ function refresh() {
     entry.select.setAttribute('aria-pressed', String(entry === selected))
     entry.remove.disabled = busy || reading
     if (entry.info) {
-      const { tagged, tags, format, pages: pageCount } = entry.info
+      const { tagged, tags, pages: pageCount } = entry.info
       const tagInfo = tagged ? formatNumber(tags) + ' existing tags' : 'Untagged'
-      entry.detail.textContent = [formats[format] || formats.unknown, pages(pageCount), tagInfo, fileSize(entry.file.size)].join(' · ')
+      entry.detail.textContent = [pages(pageCount), tagInfo, fileSize(entry.file.size)].join(' · ')
     }
     let output = ''
     if (entry.output) {
@@ -294,12 +304,13 @@ function refresh() {
       const issues = preflight?.checks?.filter(c => c.status === 'issue').length
       const onlyIdentifier = issues === 1 && preflight.checks.some(c => c.id === 'ua-id' && c.status === 'issue')
       const brief = issues == null ? 'Preflight incomplete' : mode === 'strip' ?
-        'Untagged copy' : formatNumber(issues) + ' local issue' + (issues === 1 ? '' : 's')
-      const detail = mode === 'strip' ? brief :
+        'Untagged copy' :
+        formatNumber(issues) + ' local issue' + (issues === 1 ? '' : 's')
+      const detail = mode === 'strip' ? brief : onlyIdentifier ? 'PDF/UA-1 identifier pending' :
         (pdfUa1.identified ? 'PDF/UA-1 ID included' : 'No PDF/UA-1 ID') + ' · ' + brief
       output = modes[mode] + ' · Output ready · ' + detail + (entry.output.glyphs?.length ? ' · ' + entry.output.report.deletedGlyphs.length + '/' + entry.output.glyphs.length + ' glyphs removed' : '')
     }
-    if (titleChanged(entry)) output = 'Title settings changed · Process again'
+    if (titleChanged(entry)) output = 'Settings changed · Process again'
     else if (!output && !reason && entry.parts && choice !== 'strip' && preferences.metadata) {
       output = entry.title?.trim() ? 'Title · ' + entry.title.trim() : 'No title override'
     }
@@ -313,8 +324,11 @@ function refresh() {
     'Process ' + (eligible ? eligible + ' ' : '') + (eligible === 1 ? 'PDF' : 'PDFs')
   byId('options').hidden = mode() === 'strip'
   byId('strip-message').hidden = mode() !== 'strip'
-  byId('template').disabled = choice === 'strip' || choice === 'auto'
-  byId('template').value = byId('template').disabled ? 'auto' : preferredTemplate
+  const guided = choice === 'auto' && queue.some(e=>e.info?.plan)
+  const onlyGuided = guided && queue.every(e=>e.info?.plan)
+  if (onlyGuided) byId('options').hidden = true
+  byId('metadata-choice').hidden = !onlyGuided
+  byId('guided-metadata').checked = preferences.metadata
   const full = choice === 'full' || choice === 'auto'
   const limited = mode() === 'repair' && !preferences.tables
   // Full and mixed batches always build grids. Keep Repair's preference.
@@ -327,18 +341,20 @@ function refresh() {
     byId(key).disabled = disabled
   }
   const notes = []
+  if (guided) notes.push('Rebuild tags uses the original reading order and fixed heading and link repairs. Only metadata and figure settings apply to those files. Editing removes original content credentials.')
   if (limited) notes.push('Limited repair keeps the existing tag tree. Turn on Reconstruct tables to repair grids, mark artifacts and correct reading order.')
   if (!preferences.headings) notes.push('One H1 remains required even when other heading corrections are off.')
   byId('option-note').textContent = notes.join(' ')
   byId('option-note').hidden = !notes.length || mode() === 'strip'
   const enabled = Object.values(getOptions()).filter(Boolean).length
   const uaHint = byId('ua-hint')
-  byId('glyph-option').hidden = limited || mode() === 'strip'
+  byId('glyph-option').hidden = onlyGuided || limited || mode() === 'strip'
   byId('glyph-note').textContent = autoGlyphs.checked ?
     'Edits the copy only. Review or restore characters in Results.' :
     'Keeps flagged characters for manual review in Results.'
-  byId('totals-option').hidden = uaHint.hidden = mode() === 'strip'
-  uaHint.textContent = enabled === Object.keys(options).length ?
+  uaHint.hidden = mode() === 'strip'
+  byId('totals-option').hidden = onlyGuided || uaHint.hidden
+  uaHint.textContent = onlyGuided ? 'Rebuilt files require external validation before PDF/UA identification.' : enabled === Object.keys(options).length ?
     'PDF/UA-1 identification is automatic for eligible files.' :
     'PDF/UA-1 identification is off while any remediation option is disabled.'
   if (queue.some(e => e.inBatch && e.output?.report.mode !== 'strip' &&
@@ -409,6 +425,8 @@ async function importFiles(files, folders = []) {
     byId('status').textContent = 'Inspecting file ' + (index + 1) + ' of ' + entries.length + '…'
     try {
       entry.info = await inspect(await readFile(entry.file))
+      entry.alts = entry.info.plan?.figs?.map(f=>f.alt) || []
+      entry.artifact = false
       suggestTitle(entry)
     } catch (error) {
       entry.error = message(error)
@@ -587,7 +605,7 @@ titleName.checked = rename.checked = false
 titleName.onchange = rename.onchange = () => {
   byId('name-note').textContent = [
     titleName.checked ? 'Uses the applied PDF title or the original name if no title was applied.' : '',
-    rename.checked ? 'Adds -repaired, -fully-tagged or -stripped.' : ''
+    rename.checked ? 'Adds a suffix for the processing method.' : ''
   ].filter(Boolean).join(' ') || 'Original names are kept. Save copies in a separate folder.'
 }
 function pdfName(entry) {
@@ -798,15 +816,11 @@ function pacReview(report) {
 
 function recoveryHint(entry) {
   if (!entry.info) return 'Confirm this local PDF opens in Acrobat and try a fresh copy from the source.'
-  if (/template conflicts/i.test(entry.error))
-    return 'Check the cover in Original preview, then set Report format to Auto-detect and try again.'
   if (/\blayers?\b|optional content|OCProperties/i.test(entry.error))
     return 'Check the Layers panel in Acrobat for hidden or alternate content. Use the original standalone report if available. Avoid flattening the PDF.'
   if (/portfolio|attachment|embedded file|associated file/i.test(entry.error))
     return 'Inspect the file in Acrobat. If the report is inside a collection, save the report itself as a separate PDF and open that copy here.'
-  if (entry.info.format === 'line' && /table|row|header|fiscal|funding|phase|column|amount/i.test(entry.error))
-    return 'In Original preview, check the fiscal years and the Phase Funding Details rows on both sides of the page break. Review any unusual rows in Acrobat.'
-  return 'Compare the report with its source in Acrobat. Keep any unsupported content intact for manual review.'
+  return 'Compare the PDF with its source in Acrobat and review any unsupported content.'
 }
 
 function showResults(entry) {
@@ -831,6 +845,11 @@ function showResults(entry) {
   pdf.disabled = json.disabled = Boolean(titleChanged(entry))
   if (report.options.customTitle) results.append(el('p','PDF title · ' + report.options.customTitle, 'verification'))
   actions.append(pdf, json)
+  if (entry.output.baseline) {
+    const baseline = el('button', 'Download stripped copy', 'button')
+    baseline.onclick = () => download(entry.output.baseline, stem(entry.file.name)+'-stripped.pdf','application/pdf')
+    actions.append(baseline)
+  }
   if (entry.output.glyphs?.length && !titleChanged(entry)) {
     const review = el('button', 'Review glyphs (' + entry.output.glyphs.length + ')', 'button')
     review.onclick = () => { if (!busy && !reading) reviewGlyphs(entry) }
@@ -858,7 +877,10 @@ function showResults(entry) {
   }
   results.append(ua, actions, preflightView(report), pacReview(report), el('h4', 'Changes to this copy'))
   const stats = el('dl')
-  const labels = report.mode === 'strip' ? { existingTags: 'Existing tags', outputTags: 'Output tags' } : {
+  const labels = report.mode === 'rebuild' ? {
+    existingTags:'Existing tags analyzed', outputTags:'Output tags', h1:'H1 count', links:'Annotations linked',
+    restored:'Recovered content runs', figures:'Figures with descriptions', artifacts:'Figures artifacted'
+  } : report.mode === 'strip' ? { existingTags: 'Existing tags', outputTags: 'Output tags' } : {
     existingTags: 'Existing tags analyzed', outputTags: 'Output tags', reusedTags: 'Tags reused',
     retypedTags: 'Tags retyped', retainedMCIDs: 'MCIDs retained',
     headingChanges: 'Heading changes', h1: 'H1 count', artifacts: 'Artifacts created',
@@ -886,7 +908,7 @@ function showResults(entry) {
   }
   results.append(el('p', report.mode === 'strip' ?
     'This copy has no accessibility tags.' :
-    'Acrobat and PAC 3 checks have not been run by this app. Verify structure, reading order, financial values and visual appearance before use.', 'verification'))
+    'Acrobat and PAC 3 checks have not been run by this app. Verify structure, reading order, content and visual appearance before use.', 'verification'))
 }
 
 byId('process').onclick = async () => {
@@ -894,7 +916,7 @@ byId('process').onclick = async () => {
   const choice = mode()
   const targets = queue.filter(entry => !incompatible(entry, choice))
   if (!targets.length) return
-  const settings = { totalsPolicy: strictTotals.checked ? 'block' : 'review', template: byId('template').value, ...getOptions() }
+  const settings = { totalsPolicy: strictTotals.checked ? 'block' : 'review', template: 'auto', ...getOptions() }
   busy = true
   notice()
   // Keep individual previous downloads for skipped files, but never mix them
@@ -920,8 +942,10 @@ byId('process').onclick = async () => {
       const mode = routeMode(entry, choice)
       const removeGlyphs = mode !== 'strip' && settings.tables ? entry.removals || [] : []
       entry.output = await processPDF(await readFile(entry.file), {
-        ...settings, mode, ...titleSettings(entry), removeGlyphs, autoGlyphs: autoGlyphs.checked && entry.removals === null
+        ...settings, mode, ...titleSettings(entry), removeGlyphs,
+        ...(mode === 'rebuild' && {artifact:entry.artifact, alts:entry.alts}), autoGlyphs: autoGlyphs.checked && entry.removals === null
       }, update)
+      entry.figureSettings = figureSettings(entry)
       entry.inBatch = true
     } catch (error) {
       entry.error = message(error)
@@ -942,8 +966,6 @@ byId('process').onclick = async () => {
     if (!byId('results').hidden) byId('results-tab').focus()
   }
 }
-refresh()
-
 // Keep original-page crops out of the export. Render only near the viewport.
 function reviewGlyphs(entry) {
   const dialog = byId('glyph'), list = byId('glyph-list'), help = byId('glyph-help')
@@ -1041,74 +1063,75 @@ function reviewGlyphs(entry) {
   list.scrollTop = 0
 }
 
-// Tagged portrait manuals use their own source-guided reconstruction path.
-{
-  const picker=byId('manual-file'), art=byId('manual-art'), figs=byId('manual-figs')
-  const run=byId('manual-run'), status=byId('manual-status'), downloads=byId('manual-download')
-  const info=byId('manual-info'), choice=byId('art-choice')
-  const messageOf=e=>{status.textContent=message(e)}
-  const reset=()=>{downloads.replaceChildren();status.textContent=''}
-  art.onchange=()=>{reset();figs.hidden=art.checked;byId('art-note').hidden=!art.checked}
-  figs.oninput=reset
-  picker.onchange=async()=>{
-    const file=picker.files[0]
-    art.checked=false
-    art.onchange()
-    info.textContent=''
+// Figure edits belong to the selected file, including when switching rows.
+const figurePanel=byId('figures'), art=byId('manual-art'), figs=byId('manual-figs')
+const figureSettings = entry => JSON.stringify(entry.artifact ? true : entry.alts)
+let shown=null, renderingFigures=null
+byId('guided-metadata').onchange = event => { preferences.metadata=event.target.checked }
+function refreshFigures(){
+  const entry=mode()==='auto' && selected?.alts?.length ? selected : null
+  if(shown!==entry){
+    shown=entry
+    renderingFigures?.destroy().catch(()=>{})
+    renderingFigures=null
+    figurePanel.open=false
     figs.replaceChildren()
-    choice.hidden=run.disabled=true
-    if(!file)return
-    picker.disabled=true
-    status.textContent='Reading the original tags…'
-    let task
-    try{
-      const data=await readFile(file)
-      const result=await rebuildManual(data,{inspect:true})
-      info.textContent=result.title+' · Figures found: '+result.figs.length
-      if(result.figs.length){
-        task=getDocument({data,isEvalSupported:false,enableXfa:false,useWorkerFetch:false,useWasm:false,
-          disableAutoFetch:true,wasmUrl:new URL('./decoders/',document.baseURI).href})
-        const pdf=await task.promise
-        for(const [i,f] of result.figs.entries()){
-          const page=await pdf.getPage(f.page+1), viewport=page.getViewport({scale:2})
-          const [a,b,c,d,e,g]=viewport.transform
-          const [l,bottom,r,top]=f.box
-          const [x1,y1,x2,y2]=[a*l+c*bottom+e,b*l+d*bottom+g,a*r+c*top+e,b*r+d*top+g]
-          const canvas=el('canvas')
-          canvas.width=Math.ceil(Math.abs(x2-x1))+48
-          canvas.height=Math.ceil(Math.abs(y2-y1))+48
-          if(canvas.width*canvas.height>5000000)throw Error('Figure too large to preview.')
-          canvas.setAttribute('aria-label','Figure '+(i+1)+' on page '+(f.page+1))
-          await page.render({canvasContext:canvas.getContext('2d'),viewport,
-            transform:[1,0,0,1,24-Math.min(x1,x2),24-Math.min(y1,y2)]}).promise
-          const label=el('label','Figure '+(i+1)+' · Page '+(f.page+1)+' · Alt text')
-          const input=el('textarea')
-          input.value=f.alt
-          input.rows=3
-          label.append(input)
-          figs.append(canvas,label)
-        }
-        choice.hidden=false
+    byId('fig-status').textContent=''
+    if(entry){
+      byId('fig-count').textContent='('+entry.alts.length+')'
+      for(const [i,f] of entry.info.plan.figs.entries()){
+        const label=el('label','Figure '+(i+1)+' · Page '+(f.page+1)+' · Alt text')
+        const input=el('textarea')
+        input.value=entry.alts[i]
+        input.rows=3
+        input.oninput=()=>{entry.alts[i]=input.value;updateTitle()}
+        label.append(input)
+        figs.append(label)
       }
-      status.textContent=''
-      run.disabled=false
-    }catch(e){messageOf(e)}finally{picker.disabled=false;task?.destroy()}
+    }
   }
-  run.onclick=async()=>{
-    reset()
-    const file=picker.files[0], fields=[...figs.querySelectorAll('textarea')]
-    const lock=v=>{for(const c of [picker,run,art,...fields])c.disabled=v}
-    lock(true)
-    status.textContent='Rebuilding tags and checking content associations…'
-    try{
-      const result=await rebuildManual(await readFile(file),{artifact:art.checked,alts:fields.map(f=>f.value)})
-      status.textContent=result.tags+' tags · '+result.links+' linked annotations · '+result.restored+
-        ' recovered content runs. '+result.notes.join(' ')+' Review reading order, figures and links. PDF/UA identification is withheld pending external validation.'
-      for(const [key,suffix] of [['bytes','retagged'],['baseline','stripped']]){
-        const button=el('button','Download '+suffix,'button small')
-        button.onclick=()=>download(result[key],stem(file.name)+'-'+suffix+'.pdf','application/pdf')
-        downloads.append(button)
-      }
-    }catch(e){messageOf(e)}finally{lock(false)}
+  figurePanel.hidden=!entry
+  if(!entry)return
+  art.checked=entry.artifact
+  art.disabled=busy
+  byId('art-note').hidden=!entry.artifact
+  figs.hidden=entry.artifact
+  for(const input of figs.querySelectorAll('textarea'))input.disabled=busy
+}
+art.onchange=()=>{shown.artifact=art.checked;updateTitle()}
+figurePanel.ontoggle=async()=>{
+  const entry=shown
+  if(!entry || !figurePanel.open || renderingFigures || figs.querySelector('canvas'))return
+  const status=byId('fig-status')
+  status.textContent='Preparing previews…'
+  let task
+  try{
+    const data=await readFile(entry.file)
+    if(shown!==entry||renderingFigures)return
+    task=renderingFigures=getDocument({data,isEvalSupported:false,enableXfa:false,useWorkerFetch:false,useWasm:false,
+      disableAutoFetch:true,wasmUrl:new URL('./decoders/',document.baseURI).href})
+    const pdf=await task.promise
+    const labels=figs.querySelectorAll('label')
+    for(const [i,f] of entry.info.plan.figs.entries()){
+      if(task!==renderingFigures)return
+      const page=await pdf.getPage(f.page+1), viewport=page.getViewport({scale:2})
+      const [a,b,c,d,e,g]=viewport.transform
+      const [l,bottom,r,top]=f.box
+      const [x1,y1,x2,y2]=[a*l+c*bottom+e,b*l+d*bottom+g,a*r+c*top+e,b*r+d*top+g]
+      const canvas=el('canvas')
+      canvas.width=Math.ceil(Math.abs(x2-x1))+48
+      canvas.height=Math.ceil(Math.abs(y2-y1))+48
+      if(canvas.width*canvas.height>5000000)throw Error('Figure too large to preview.')
+      canvas.setAttribute('aria-label','Figure '+(i+1)+' on page '+(f.page+1))
+      await page.render({canvasContext:canvas.getContext('2d'),viewport,
+        transform:[1,0,0,1,24-Math.min(x1,x2),24-Math.min(y1,y2)]}).promise
+      labels[i].before(canvas)
+    }
+    if(task===renderingFigures)status.textContent=''
+  }catch(e){
+    if(shown===entry)status.textContent='Preview unavailable. Review the original page before editing.'
+  }finally{
+    if(task && task===renderingFigures){renderingFigures=null;task.destroy().catch(()=>{})}
   }
 }
+refresh()

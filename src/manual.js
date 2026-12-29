@@ -19,10 +19,12 @@ function label(code) {
   return s.replace(/\s+/g,' ').trim()
 }
 function profile(doc){
-  const cover=label(content(doc.getPage(0))).replace(/\s+/g,'')
-  if(/Exhibit12-H.*SampleBid/i.test(cover))return 'Exhibit 12-H: Sample Bid'
-  if(/Chapter16.*AdministerConstructionContracts/i.test(cover))return 'Chapter 16 Administer Construction Contracts'
-  throw Error('This workflow requires a supported manual chapter or exhibit with its original tags.')
+  try {
+    const cover=label(content(doc.getPage(0))).replace(/\s+/g,'')
+    if(/Exhibit12-H.*SampleBid/i.test(cover))return 'Exhibit 12-H: Sample Bid'
+    if(/Chapter16.*AdministerConstructionContracts/i.test(cover))return 'Chapter 16 Administer Construction Contracts'
+  } catch { /* Unreadable cover. Leave routing to the standard checks. */ }
+  return ''
 }
 function figures(doc,t){
   return t.nodes.filter(n=>n.role==='Figure').map(n=>{
@@ -33,12 +35,20 @@ function figures(doc,t){
     return {page,box,alt:(name(get(n.d,'Alt'))||'').replace(/\0/g,'').trim()}
   })
 }
-export async function manual(input,options={}){
-  const doc=await load(input),ctx=doc.context,pages=doc.getPages(),title=profile(doc),chapter=title.startsWith('Chapter')
-  const t=inspectTree(doc)
-  check(t.root&&t.byMC.size&&!t.problems.invalidParents,'Choose the tagged original. This rebuild needs its reading-order map.')
-  const figs=figures(doc,t)
-  if(options.inspect)return {title,figs}
+export function sourcePlan(doc,t){
+  const title=profile(doc)
+  if(!title)return null
+  if(!t.root||!t.byMC.size||t.problems.invalidParents)
+    return {title,problem:'This layout needs the original tagged PDF to recover reading order.'}
+  try{return {title,figs:figures(doc,t)}}
+  catch(e){return {title,problem:e.message}}
+}
+
+export async function manual(doc,t,plan,options){
+  const ctx=doc.context,pages=doc.getPages(),chapter=plan.title.startsWith('Chapter')
+  const strip=options.mode==='strip'
+  if(!strip)check(!plan.problem,plan.problem)
+  const figs=plan.figs||[]
   const notes=[]
   // Only replace a local launch if the matching adjacent public URL exists.
   for(const p of pages){
@@ -69,6 +79,7 @@ export async function manual(input,options={}){
   const baseline=await save(baselineDoc)
   const clean=await load(baseline)
   check(!inspectTree(clean).root&&clean.getPages().every(p=>!readPage(p,0,true).markedCount),'Baseline verification failed.')
+  if(strip)return {bytes:baseline,notes,tags:0}
   // Strip in the working context too, retaining only the source plan in memory.
   stripTags(doc,pages.map((p,i)=>readPage(p,i,true)))
   const root=ctx.obj({Type:'StructTreeRoot'}),rootRef=ctx.register(root)
@@ -90,7 +101,7 @@ export async function manual(input,options={}){
     d.set(N('P'),n.parent?copy.get(n.parent.ref).ref:rootRef)
     d.set(N('Type'),N('StructElem'))
     if(n.role==='Figure'){
-      const alt=options.alts?.[fi]?.trim()||figs[fi].alt
+      const alt=(options.alts?.[fi]??figs[fi].alt).trim()
       check(alt,'Enter a description for each figure.')
       d.set(N('Alt'),str(alt));fi++
     }
@@ -262,7 +273,7 @@ export async function manual(input,options={}){
   doc.catalog.set(N('MarkInfo'),ctx.obj({Marked:true}))
   if(!chapter&&headings.length){
     const outline=ctx.obj({Type:'Outlines'}),ref=ctx.register(outline)
-    const entries=[{text:title,i:0},...headings].map(({i,text})=>ctx.register(ctx.obj({Parent:ref,Title:str(text),Dest:[pages[i].ref,'Fit']})))
+    const entries=[{text:plan.title,i:0},...headings].map(({i,text})=>ctx.register(ctx.obj({Parent:ref,Title:str(text),Dest:[pages[i].ref,'Fit']})))
     entries.forEach((r,i)=>{
       if(i)ctx.lookup(r).set(N('Prev'),entries[i-1])
       if(i+1<entries.length)ctx.lookup(r).set(N('Next'),entries[i+1])
@@ -277,10 +288,11 @@ export async function manual(input,options={}){
       notes.push('Omitted optional SymbolMT CIDSet. Embedded font program retained.')
     }
   }
-  metadata(doc,title,title)
+  const title=options.customTitle||plan.title
+  if(options.metadata)metadata(doc,title,title)
   const bytes=await save(doc)
   const result=await load(bytes),tree=inspectTree(result)
   check(tree.byMC.size===marks.size&&tree.ann.size===ann.size&&Object.values(tree.problems).every(v=>!v),'Rebuilt structure did not verify.')
   check(tree.nodes.filter(n=>n.role==='H1').length===1,'Check title heading in source.')
-  return {bytes,baseline,notes,links:ann.size,restored:absent.length,tags:tree.nodes.length}
+  return {bytes,baseline,notes,links:ann.size,restored:absent.length,tags:tree.nodes.length,figures:figs.length}
 }

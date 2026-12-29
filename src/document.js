@@ -164,7 +164,7 @@ export function inspectTree(doc) {
   walk(raw(root, 'K'))
   return { root, nodes, byMC, ann, problems }
 }
-export async function inspect(bytes) {
+export async function inspect(bytes, sourcePlan) {
   const doc = await load(bytes)
   let format = 'unknown'
   try {
@@ -173,7 +173,9 @@ export async function inspect(bytes) {
     /* strip may still be safe */
   }
   const tree = inspectTree(doc)
-  return { format, tagged: !!tree.root, tags: tree.nodes.length, pages: doc.getPageCount(), diagnostics: diagnostics(doc, tree, format) }
+  const plan = format === 'unknown' ? sourcePlan?.(doc,tree) : null
+  if (plan) format = 'structured'
+  return { ...(plan && {plan}), format, tagged: !!tree.root, tags: tree.nodes.length, pages: doc.getPageCount(), diagnostics: diagnostics(doc, tree, format) }
 }
 // Replace only the four document properties. Preserve other schemas, namespace
 // declarations, packet padding, and embedded descriptions byte for byte.

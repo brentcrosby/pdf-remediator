@@ -54,8 +54,7 @@
   <main id="main" class="wrap">
     <div class="intro">
       <div class="title-row"><h1>PDF accessibility remediator</h1></div>
-      <p>Repair or create accessibility tags for supported financial reports.</p>
-      <button class="button small" data-open="manual">Rebuild a chapter or exhibit</button>
+      <p>Repair or create PDF accessibility tags in your browser.</p>
     </div>
     <noscript>Enable JavaScript to process PDFs locally in this browser.</noscript>
     <p id="notice" class="notice" role="alert" hidden></p>
@@ -105,12 +104,6 @@
               <button class="button" id="browse-folder"><svg class="icon"><use href="#folder"/></svg>Choose folder</button>
             </div>
           </div>
-          <div class="formats">
-            <span>Supported formats</span>
-            <span class="chip"><svg class="icon"><use href="#table"/></svg>Lump Sum Backup</span>
-            <span class="chip"><svg class="icon"><use href="#table"/></svg>Lump Sum Item</span>
-            <span class="chip"><svg class="icon"><use href="#lines"/></svg>Line Item</span>
-          </div>
         </div>
         <div id="loaded" hidden>
           <ul id="queue" aria-label="Imported files"></ul>
@@ -118,21 +111,27 @@
             <div class="title-heading"><strong>PDF title</strong><span id="title-file"></span><button type="button" class="plain" id="reset-title">Reset suggestion</button></div>
             <div class="title-parts">
               <label>City or region<input id="title-city" placeholder="Enter place" autocomplete="off" spellcheck="false"></label>
-              <label>Report type<input id="title-type" list="title-types" autocomplete="off" spellcheck="false"></label>
+              <label>Document type<input id="title-type" autocomplete="off" spellcheck="false"></label>
               <label>Date (YYYYMMDD)<input id="title-date" inputmode="numeric" placeholder="YYYYMMDD" maxlength="8" autocomplete="off" aria-describedby="title-help"></label>
             </div>
-            <datalist id="title-types"><option value="Line Item"></option><option value="Lump Sum Item"></option><option value="Lump Sum Backup"></option></datalist>
             <div id="batch-title" hidden>
               <button type="button" class="plain" id="share-title" aria-describedby="share-help">Apply city and date to all</button>
-              <span id="share-help">Replaces custom titles using each file’s own report type.</span>
+              <span id="share-help">Replaces custom titles using each file’s own document type.</span>
               <div id="share-status" role="status"></div>
             </div>
             <label for="pdf-title">Final PDF title</label>
             <input type="text" id="pdf-title" placeholder="Leave blank for automatic settings" spellcheck="false" autocomplete="off" aria-describedby="title-help">
             <p id="title-help"></p>
             <label class="option" id="summary-choice" hidden>Use this title for all table summaries<input id="title-summaries" type="checkbox" checked></label>
-            <p id="title-change" role="status" hidden>Title settings changed. Process again to update the downloads.</p>
+            <p id="title-change" role="status" hidden>Settings changed. Process again to update the downloads.</p>
           </div>
+          <details id="figures" hidden>
+            <summary>Review figures <span id="fig-count"></span><svg class="icon"><use href="#down"/></svg></summary>
+            <label class="option">Artifact all figures (decorative only)<input autocomplete="off" type="checkbox" id="manual-art"></label>
+            <p class="alert" id="art-note" hidden>Screen readers will skip every figure in this PDF, including any instructions inside them.</p>
+            <p id="fig-status" role="status"></p>
+            <div id="manual-figs"></div>
+          </details>
           <div id="tabs">
             <div class="group">
               <button class="plain tab" aria-pressed="true" aria-controls="viewer" id="preview-tab">Original preview</button>
@@ -168,35 +167,26 @@
       <section class="panel" aria-labelledby="settings-heading">
         <div class="panel-head"><h2 id="settings-heading"><svg class="icon"><use href="#sliders"/></svg>Processing settings</h2></div>
         <fieldset id="settings" aria-labelledby="settings-heading">
-          <label class="label" for="template">Report format</label>
-          <div class="select-wrap">
-            <select id="template">
-              <option value="auto">Auto-detect</option>
-              <option value="lump">Lump Sum Backup</option>
-              <option value="item">Lump Sum Item</option>
-              <option value="line">Line Item</option>
-            </select>
-            <svg class="icon"><use href="#down"/></svg>
-          </div>
           <fieldset id="modes">
             <legend>Processing mode</legend>
             <label class="mode">
               <input type="radio" name="mode" value="auto" checked>
-              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Detect each format. Repair tagged PDFs and use Full auto-tagging for untagged PDFs.</span></span>
+              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Choose the tagging method for each PDF based on its layout and existing tags.</span></span>
             </label>
             <label class="mode">
               <input type="radio" name="mode" value="repair">
-              <span><span class="mode-title">Repair existing tags</span><span class="description">Fix tags on a PDF already tagged in Acrobat.</span></span>
+              <span><span class="mode-title">Repair existing tags</span><span class="description">Correct tags in an already tagged PDF.</span></span>
             </label>
             <label class="mode">
               <input type="radio" name="mode" value="full">
-              <span><span class="mode-title">Full auto-tagging</span><span class="description">For untagged reports. Always reconstructs tables.</span></span>
+              <span><span class="mode-title">Full auto-tagging</span><span class="description">Create tags for supported untagged PDFs.</span></span>
             </label>
             <label class="mode">
               <input type="radio" name="mode" value="strip">
               <span><span class="mode-title">Strip tags</span><span class="description">Create a copy without accessibility tags.</span></span>
             </label>
           </fieldset>
+          <label class="option" id="metadata-choice" hidden>Update metadata<input id="guided-metadata" type="checkbox" checked></label>
           <details id="options">
             <summary>Remediation options <span id="option-count"></span><svg class="icon"><use href="#down"/></svg></summary>
             <div id="switches"></div>
@@ -227,19 +217,6 @@
   </main>
   <footer class="wrap">PDF Remediator · Independent tool with no government affiliation or endorsement.</footer>
 
-  <dialog id="manual" aria-labelledby="manual-title">
-    <div class="dialog-title"><h2 id="manual-title">Rebuild a chapter or exhibit</h2><button class="plain square close" aria-label="Close">×</button></div>
-    <p>Choose a tagged Chapter 16 or Exhibit 12-H original. The app saves an untagged copy and rebuilds the structure using the original reading order. The cover title becomes the H1.</p>
-    <label>Tagged PDF <input type="file" accept=".pdf" id="manual-file"></label>
-    <p id="manual-info"></p>
-    <label class="option" hidden id="art-choice">Artifact all figures (decorative only)<input autocomplete="off" type="checkbox" id="manual-art"></label>
-    <p class="alert" id="art-note" hidden>Screen readers will skip every figure, including any instructions inside them.</p>
-    <div id="manual-figs"></div>
-    <p>Editing removes original content credentials. A local file link to Form FHWA-1273 is replaced only when its matching public link is adjacent. Recheck PDF/UA eligibility after editing.</p>
-    <button class="button primary" id="manual-run" disabled>Strip and rebuild</button>
-    <p id="manual-status" role="status"></p>
-    <div class="group" id="manual-download"></div>
-  </dialog>
   <dialog id="glyph" aria-labelledby="glyph-heading" aria-describedby="glyph-info glyph-help">
     <div class="dialog-title"><h2 id="glyph-heading">Review flagged glyphs</h2><button class="plain square" id="glyph-stop" aria-label="Close without applying changes">×</button></div>
     <p id="glyph-info"></p>
@@ -260,11 +237,13 @@
   </dialog>
   <dialog id="guide" aria-labelledby="guide-title">
     <div class="dialog-title"><h2 id="guide-title">User guide</h2><button class="plain square close" aria-label="Close"><svg class="icon"><use href="#cross"/></svg></button></div>
-    <p>Choose files or a folder containing Lump Sum Backup, Lump Sum Item and Line Item reports. Subfolders are included. Your browser may call this an upload. All processing stays on this device.</p>
-    <p>Select a file to review the suggested city, report type and filename date. Edit any part to rebuild the title or enter a custom final title. Reset suggestion restores the original suggestion. The report type field only changes title text. The app uses it for the title, description, keywords and, by default, every table summary. Clear the summary checkbox to retain table-specific descriptions. Leave the field blank to keep normal settings. The printed cover stays unchanged. Apply city and date to all rebuilds titles for the current batch using each report’s own type.</p>
+    <p>Choose PDFs or a folder, including subfolders. Files stay on this device. <strong>Auto</strong> checks each file separately and flags unsupported layouts.</p>
+    <p>Some layouts need the original tags to rebuild reading order. For these files, Auto uses a fixed set of repairs for the structure, headings and links. Editing removes original content credentials. A local file link may be replaced by its matching adjacent web link. Results includes a separate untagged copy. Verify the rebuilt PDF externally before adding PDF/UA identification.</p>
+    <p>When <strong>Review figures</strong> appears, expand it to check descriptions. Only artifact all figures if every figure in that file is decorative.</p>
+    <p>Edit the suggested title or enter your own. When available, Apply city and date to all uses each eligible file’s own document type. The printed cover stays unchanged.</p>
     <p>Enable Use PDF titles as filenames to name each download after its title. Rename output PDFs by mode adds a mode suffix. Both are optional. Save to a new folder. Duplicate names in a ZIP use numbered folders. Eligible flagged characters are removed from the copy by default during table reconstruction. Turn off auto-delete before processing to keep them. Review glyphs in Results shows the original locations. Check characters to remove them and uncheck to restore them. Apply once per file. This replaces its export and review notes. Manual choices persist until you change the auto-delete setting or remove the file.</p>
-    <p>For a mixed batch, select <strong>Auto</strong>. The app detects each report format, repairs tagged files and runs Full auto-tagging on untagged files. Both routes reconstruct tables. Check the file list for skipped reports or errors. Download ZIP includes successful PDFs only by default. Enable Include JSON reports in ZIP to add the reports. Printed totals are flagged for review. Enable Withhold PDF/UA ID if totals differ before processing to make differences block identification.</p>
-    <p>In <strong>Repair existing tags</strong>, open Remediation options to turn <strong>Reconstruct tables</strong> on or off. Leave it on for funding tables. Full auto-tagging always builds the tables because the input has no tags. Strip tags creates an untagged copy and skips table repair.</p>
+    <p>Download ZIP includes successful PDFs only by default. Enable Include JSON reports in ZIP to add the reports. Where applicable, printed totals are flagged for review. Enable Withhold PDF/UA ID if totals differ to block identification for those differences.</p>
+    <p>In <strong>Repair existing tags</strong>, open Remediation options to adjust table reconstruction. Strip tags creates an untagged copy.</p>
     <p>Open <strong>Results</strong> to review changes and any issues. Expand <strong>Local check details</strong> for examples. Review reading order, tables, links and page appearance against the original.</p>
     <p>Eligible exports include a PDF/UA-1 identifier. Local checks do not certify compliance or run Acrobat or PAC 3. You can record external findings under <strong>Record PAC 3 results</strong> and save them with the JSON report.</p>
   </dialog>

@@ -84,8 +84,8 @@ def check(page, inputs, synthetic, axe):
             {'name': f'local-test-{i}.pdf', 'mimeType': 'application/pdf', 'buffer': data}
             for i, data in enumerate(pdfs)
         ])
-        expect(page.locator('.info').nth(0)).to_contain_text('Lump Sum Backup', timeout=30000)
-        expect(page.locator('.info').nth(1)).to_contain_text('Line Item', timeout=30000)
+        expect(page.locator('.info').nth(0)).to_contain_text('pages', timeout=30000)
+        expect(page.locator('.info').nth(1)).to_contain_text('pages', timeout=30000)
         expect(page.locator('#canvas')).to_be_visible(timeout=30000)
         # An initialized canvas can still be blank if the local JBIG2 decoder is missing.
         assert page.locator('#canvas').evaluate('''canvas => {
@@ -106,7 +106,12 @@ def check(page, inputs, synthetic, axe):
     def mixed_folder(tagged):
         page.locator('#clear').click()
         page.locator('input[value="repair"]').check()
-        page.locator('#template').select_option('item')
+        def choose(kind):
+            for control in page.locator('.file-control').all():
+                control.click()
+                if page.locator('#title-type').input_value() == kind:
+                    return
+            raise AssertionError(kind)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'private-folder'
             nested = root / 'private-subfolder'
@@ -122,31 +127,29 @@ def check(page, inputs, synthetic, axe):
             expect(page.locator('#notice')).to_contain_text('Skipped 1 non-PDF')
             expect(page.locator('#process')).to_be_enabled()
             expect(page.locator('#process')).to_have_text('Process 1 PDF')
-            expect(page.locator('#queue')).to_contain_text('Lump Sum Item')
+            expect(page.locator('.info').last).to_contain_text('pages')
             for label in ('private-folder', 'private-subfolder', 'ignored.txt'):
                 expect(page.locator('#queue')).not_to_contain_text(label)
             page.locator('input[value="auto"]').check()
-            expect(page.locator('#template')).to_have_value('auto')
-            expect(page.locator('#template')).to_be_disabled()
             expect(page.locator('#process')).to_have_text('Process 3 PDFs')
             expect(page.locator('.file-state', has_text='Full auto-tagging')).to_have_count(2)
             expect(page.locator('.file-state', has_text='Repair existing tags')).to_have_count(1)
-            page.locator('.file-control', has_text='Line Item').click()
+            choose('Line Item')
             page.locator('#title-date').fill('20260230')
             expect(page.locator('#share-title')).to_be_disabled()
             page.locator('#title-date').fill('20261102')
             page.locator('#share-title').click()
             expect(page.locator('#share-status')).to_contain_text('Updated 3 titles')
             for kind in ('Lump Sum Backup', 'Lump Sum Item', 'Line Item'):
-                page.locator('.file-control', has_text=kind).click()
+                choose(kind)
                 expect(page.locator('#pdf-title')).to_have_value('Monterey ' + kind + ' 20261102')
                 page.locator('#reset-title').click()
             page.locator('#strict-totals').check()
             custom = 'Area 7 & North – Test'
-            page.locator('.file-control', has_text='Lump Sum Item').click()
+            choose('Lump Sum Item')
             page.locator('#pdf-title').fill(custom)
             expect(page.locator('#title-summaries')).to_be_checked()
-            page.locator('.file-control', has_text='Line Item').click()
+            choose('Line Item')
             expect(page.locator('#pdf-title')).to_have_value('Monterey Line Item 20261102')
             page.locator('#title-city').fill('Monterey Bay')
             page.locator('#title-type').fill('Line Items')
@@ -156,7 +159,7 @@ def check(page, inputs, synthetic, axe):
             expect(page.locator('#pdf-title')).to_have_value('Monterey Line Item 20261102')
             page.locator('#title-city').fill('Monterey Bay')
             page.locator('#title-summaries').uncheck()
-            page.locator('.file-control', has_text='Lump Sum Item').click()
+            choose('Lump Sum Item')
             expect(page.locator('#pdf-title')).to_have_value(custom)
             expect(page.locator('#title-summaries')).to_be_checked()
             scan('folder and mixed modes')
@@ -203,8 +206,6 @@ def check(page, inputs, synthetic, axe):
             expect(page.locator('#diagnostic-text')).to_contain_text('Failure category')
             assert 'invalid.pdf' not in page.locator('#diagnostic-text').text_content()
             page.locator('input[value="repair"]').check()
-            expect(page.locator('#template')).to_have_value('item')
-            page.locator('#template').select_option('auto')
             page.locator('#process').click()
             expect(page.locator('#status')).to_contain_text('1 of 1 outputs ready. 3 skipped.')
             with zipfile.ZipFile(io.BytesIO(download('#batch'))) as archive:
@@ -303,6 +304,9 @@ def check(page, inputs, synthetic, axe):
     expect(page.locator('#auto-glyphs')).to_be_checked()
     page.locator('#auto-glyphs').uncheck()
     scan('initial')
+    assert not page.locator('#template, #manual-file, #title-types').count()
+    assert all(name not in page.locator('body').text_content() for name in (
+        'Lump Sum', 'Line Item', 'Chapter 16', 'Exhibit 12-H', 'Supported formats'))
     page.locator('[data-open="guide"]').click()
     scan('testing guide')
     page.keyboard.press('Escape')
@@ -320,17 +324,10 @@ def check(page, inputs, synthetic, axe):
     scan('preview')
     if synthetic:
         expect(page.locator('#process')).to_be_disabled()
-        # A blocked export after inspection should provide useful recovery
-        # guidance while leaving both the mode and the options usable.
-        page.locator('input[value="full"]').check()
-        page.locator('#template').select_option('lump')
-        page.locator('#process').click()
-        expect(page.locator('#status')).to_contain_text('1 of 2 outputs ready')
-        expect(page.locator('#results')).to_contain_text('No output created')
-        expect(page.locator('#results .verification')).to_contain_text('Auto-detect')
+        page.locator('#diagnostics > summary').click()
         expect(page.locator('#diagnostic-text')).to_be_visible()
         technical = page.locator('#diagnostic-text').text_content()
-        assert technical.endswith('Failure category · Template')
+        assert 'Layout recognized' in technical
         assert technical and all(s not in technical for s in (
             'local-test-', 'TEST-8199', 'Example City', 'Test Creek', 'example.org', '1,200', 'template conflicts'))
         # Stub both clipboard outcomes. Tests must leave the user's clipboard alone.
@@ -349,9 +346,9 @@ def check(page, inputs, synthetic, axe):
         expect(page.locator('#diagnostic-text')).to_be_hidden()
         expect(page.locator('#copy-feedback')).to_be_empty()
         page.locator('.file-control').nth(1).click()
+        page.locator('#diagnostics > summary').click()
         expect(page.locator('#diagnostic-text')).to_be_visible()
-        scan('blocked export diagnostics')
-        page.locator('#template').select_option('auto')
+        scan('expanded diagnostics')
         tagged = run('full')
         mixed_folder(tagged)
         load(tagged)
@@ -412,8 +409,41 @@ def check(page, inputs, synthetic, axe):
     expect(page.locator('#process')).to_be_disabled()
 
 
+def check_structured(page, originals):
+    # Local originals only. Arbitrary filenames ensure routing uses PDF content.
+    page.locator('#files').set_input_files([
+        {'name': name, 'mimeType':'application/pdf', 'buffer':data}
+        for name, data in zip(('a.pdf','b.pdf','c.pdf'),
+                             [p.read_bytes() for p in originals] + [fixture('line')])
+    ])
+    expect(page.locator('#process')).to_be_enabled(timeout=60000)
+    expect(page.locator('#process')).to_have_text('Process 3 PDFs')
+    expect(page.locator('.file-state',has_text='Rebuild tags')).to_have_count(2)
+    page.locator('#figures summary').click()
+    expect(page.locator('#manual-figs canvas')).to_have_count(2,timeout=30000)
+    field = page.locator('#manual-figs textarea').first
+    field.fill('Sign here')
+    page.locator('#manual-art').check()
+    page.locator('.file-control').nth(1).click()
+    expect(page.locator('#figures')).to_be_hidden()
+    page.locator('.file-control').first.click()
+    page.locator('#figures summary').click()
+    page.locator('#manual-art').uncheck()
+    expect(field).to_have_value('Sign here')
+    page.locator('#process').click()
+    expect(page.locator('#status')).to_contain_text('3 of 3 outputs ready',timeout=120000)
+    expect(page.get_by_text('Download stripped copy')).to_be_visible()
+    with page.expect_download() as saved:
+        page.locator('#batch').click()
+    with zipfile.ZipFile(saved.value.path()) as archive:
+        assert sorted(archive.namelist()) == ['a.pdf','b.pdf','c.pdf']
+    page.locator('#manual-art').check()
+    expect(page.locator('#batch')).to_be_disabled()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--structured', type=Path, nargs=2, metavar=('WITH_FIGURES', 'WITHOUT_FIGURES'))
     parser.add_argument('--originals', type=Path, nargs=2, metavar=('LUMP', 'LINE'))
     parser.add_argument('--browser', default='chromium', choices=['chromium', 'webkit', 'firefox'])
     parser.add_argument('--executable')
@@ -446,7 +476,10 @@ def main():
         if args.axe:
             page.add_init_script(path=args.axe)
         page.goto(url)
-        check(page, inputs, args.originals is None, args.axe)
+        if args.structured:
+            check_structured(page, args.structured)
+        else:
+            check(page, inputs, args.originals is None, args.axe)
         assert not errors, errors
         context.close()
         browser.close()

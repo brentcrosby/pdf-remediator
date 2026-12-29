@@ -19,7 +19,9 @@ import { writeStructure, preserveStructure, oldSummary } from './structure.js'
 import { scan } from './check.js'
 import { finishUa, verifyIdentification } from './ua.js'
 import { normalizeCID, verifyPreservedResources } from './features.js'
-export { inspect } from './document.js'
+import { inspect as inspectDocument } from './document.js'
+import { manual, sourcePlan } from './manual.js'
+export const inspect = bytes => inspectDocument(bytes, sourcePlan)
 
 // The remediator mutates a separate in-memory document. Always rescan the
 // original bytes and the serialized copy rather than trusting the repair plan.
@@ -215,10 +217,34 @@ export async function processPDF(bytes, opts = {}, onProgress = () => {}) {
   if (/[\x00-\x1f\ufffe\uffff\ud800-\udfff]/u.test(custom)) throw Error('Use a single line of valid text for the PDF title.')
   options.customTitle = custom
   options.summaryTitle = options.summaries && options.summaryStyle !== 'automatic' ? custom : ''
-  if (!['strip', 'repair', 'full'].includes(mode)) throw Error('Unknown processing mode.')
+  if (!['strip', 'repair', 'full', 'rebuild'].includes(mode)) throw Error('Unknown processing mode.')
   onProgress(0.02, 'Inspecting the original PDF')
   const doc = await load(bytes),
     tree = inspectTree(doc)
+  const plan = (strip || mode === 'rebuild') && sourcePlan(doc, tree)
+  if (mode === 'rebuild' && !plan) throw Error('Cannot verify the original layout.')
+  if (plan) {
+    onProgress(0.16, strip ? 'Removing tags' : 'Rebuilding from the original reading order')
+    const result = await manual(doc, tree, plan, options)
+    const report = {
+      format: 'structured', mode, pages: doc.getPageCount(), existingTags: tree.nodes.length,
+      outputTags: result.tags, warnings: result.notes, manual: [], options: {
+        metadata: !strip && options.metadata, customTitle: custom, totalsPolicy: options.totalsPolicy
+      }
+    }
+    if (!strip) {
+      report.h1 = 1 // verified on the serialized output by manual()
+      report.links = result.links
+      report.restored = result.restored
+      report.figures = options.artifact ? 0 : result.figures
+      report.artifacts = options.artifact ? result.figures : 0
+      report.manual.push('Review reading order, figures, links and navigation against the original.')
+    }
+    const final = await auditCopies(bytes, result.bytes, report, onProgress)
+    report.timeMs = Math.round(performance.now() - start)
+    onProgress(1, 'Export ready for review')
+    return { bytes: final, baseline: result.baseline, report }
+  }
   const preserved = preflight(doc, strip)
   if (mode === 'repair' && !tree.root)
     throw Error('No existing tag tree. Auto-tag a copy in Acrobat or select Full Auto-Tagging.')
