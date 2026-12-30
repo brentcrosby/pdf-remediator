@@ -13,7 +13,8 @@ You can also select individual PDFs. Inspect the original pages and the detected
 | Mode | When to use it | What changes |
 | --- | --- | --- |
 | Repair existing tags | Recommended starting point for an Acrobat-tagged copy | Compares old associations to the layout, reuses compatible elements and corrects mismatched regions. Refreshes page markup and reverse indexes. |
-| Auto | A mixed batch | Routes each document to the matching workflow. Unfamiliar layouts use General. |
+| Auto | A mixed batch | Selects Strip and retag for recognized fillable checklists and the matching workflow for other files. |
+| Strip and retag | Supported fillable forms and simple documents in General | Removes existing tags, reopens a verified untagged copy and builds a new tree from page content and field positions. |
 | General | Unfamiliar layouts only | Repairs an existing tree or builds a new one from simple horizontal text, lists and regular tables. |
 | Full auto-tagging | Experimental. Use an untagged file. | Derives a new structure from original text and graphic operations. |
 | Strip tags | Creates a separate testing baseline | Removes structure, marked-content identifiers, reverse associations and previous PDF/UA identification. The result is deliberately inaccessible. |
@@ -22,7 +23,9 @@ You can also select individual PDFs. Inspect the original pages and the detected
 
 Leave **Auto** selected for mixed folders. **General** processes only unfamiliar files. Select a file to confirm the **Main heading (H1)** from its original text. Use **Review figures** to supply descriptions. Mark all figures decorative only when none conveys information. A separate title field controls metadata. A missing title no longer blocks processing. Check any inferred heading in Results. When the app cannot find suitable text, it exports a draft with the other repairs. The queue flags drafts and the ZIP includes them. Finish the H1 before distribution. Figures still require descriptions or an explicit decision to mark them decorative.
 
-Auto and General can repair tagged fillable PDFs with individual or grouped controls, including common date and numeric formatting. Use an unsigned copy. Check tab order, field labels, formatting, attachments and reading order after export. If the form has no tags, use Acrobat to tag the fields first.
+Look for **Auto → Strip and retag** in the queue. To force a fresh start on a supported form, select **Strip and retag** directly. The app works on a copy and keeps the controls fillable. In Results, **Download stripped copy** gives you the untagged intermediate PDF for comparison. Only the final PDFs go into the batch ZIP unless you also request reports. Check the new reading order, headings, tables and field labels before using the output. This workflow leaves PDF/UA identification for external validation.
+
+To preserve and repair existing form tags, select **General**. It supports individual or grouped controls, including common date and numeric formatting. Use an unsigned copy. Check tab order, field labels, formatting, attachments and reading order after export. If the form has no tags, try **Strip and retag**.
 
 General preserves the reading order in a tagged file. On untagged pages it infers top-to-bottom order and uses typography, location and alignment. Review headings, list boundaries, table associations, figure meaning, recurring margins and links. Scans need OCR. Complex columns, uncertain drawings, forms, unsupported encodings and unresolved link targets can require Acrobat first. General skips automatic glyph removal and PDF/UA identification. Check local issues and run your independent validators before distribution.
 

@@ -30,7 +30,7 @@ export function preflight(doc, strip, retainActual = false, validateFields = nul
   if (get(c,'Perms')) throw Error('A signature or certification requires the unsigned source PDF.')
   if (get(get(c,'AcroForm'),'XFA')) throw Error('Interactive XFA forms require separate review.')
   if (!validateFields && list(get(get(c,'AcroForm'),'Fields')).length)
-    throw Error('Use Auto or General to repair a tagged interactive form. Stripping form tags is unsupported.')
+    throw Error('Choose Strip and retag for an interactive form. You can download the stripped copy separately from Results.')
   // A save from Acrobat can leave empty indexes and unused objects. Inspect
   // live resources before deciding which operations can be performed.
   sweep(doc.context)

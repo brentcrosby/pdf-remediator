@@ -35,6 +35,7 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
   const links = []
   for (const [i, p] of doc.getPages().entries()) {
     for (const { ref, dict } of annotations(p)) {
+      if (options.mode === 'retag' && name(get(dict,'Subtype'))==='Widget') continue
       const rect = list(get(dict, 'Rect')).map((t) => doc.context.lookup(t)?.asNumber())
       const [x0, y0, x1, y1] = rect
       if (rect.length !== 4 || !rect.every(Number.isFinite))
@@ -61,6 +62,13 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
       )
       if (!options.links && !old) {
         drop(dict, 'StructParent')
+        continue
+      }
+      const previous = matches[0]?.link
+      if (options.mode==='retag' && previous && uri && matches.length===previous.kids.length &&
+          matches.every(t=>t.link===previous) && name(get(get(previous.annotation.dict,'A'),'URI'))===uri) {
+        ;(previous.extraAnnotations??=[]).push({ref,dict,page:i})
+        report.links++
         continue
       }
       if (!matches.length || matches.some((t) => t.link) || !label)
@@ -224,7 +232,7 @@ function reconcile(doc, plan, tree, candidates, options, report) {
     )
   }
   report.h1 = headings.filter((n) => n.role === 'H1').length
-  const noTitleDraft = report.mode === 'general' && report.draft && !headings.length
+  const noTitleDraft = ['retag','general'].includes(report.mode) && report.draft && !headings.length
   if (!noTitleDraft && (report.h1 !== 1 || headings[0]?.role !== 'H1'))
     throw Error('Could not identify a single main heading.')
   report.outputTags = nodes.length
@@ -556,13 +564,13 @@ export function writeStructure(doc, parsed, plan, tree, options, report) {
       else if (k.group.first === k)
         kids.push(ctx.obj({ Type: 'MCR', Pg: pages[k.page].ref, MCID: k.group.id }))
     }
-    if (n.annotation) {
-      const { page, ref, dict } = n.annotation
+    for (const { page, ref, dict } of n.annotation ? [n.annotation,...(n.extraAnnotations||[])] : []) {
       const id = parents.length
       parents.push([id, n.ref])
       dict.set(N('StructParent'), ctx.obj(id))
-      dict.set(N('P'), pages[page].ref)
-      if (options.links) {
+      if (n.role==='Form') d.set(N('Pg'), pages[page].ref)
+      else dict.set(N('P'), pages[page].ref)
+      if (n.role==='Link' && options.links) {
         dict.set(N('Contents'), str(n.label))
         d.set(N('Alt'), str(n.label))
       }

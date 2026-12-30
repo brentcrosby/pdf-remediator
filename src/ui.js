@@ -22,8 +22,8 @@ function icon(name) {
   return node
 }
 const formats = { line: 'Line Item', lump: 'Lump Sum Backup', item: 'Lump Sum Item', unknown: 'Unknown format' }
-const modes = { general: 'General', rebuild: 'Rebuild tags', repair: 'Repair existing tags', full: 'Full auto-tagging', strip: 'Strip tags' }
-const suffix = { general: 'general', rebuild: 'rebuilt', repair: 'repaired', full: 'fully-tagged', strip: 'stripped' }
+const modes = { retag: 'Strip and retag', general: 'General', rebuild: 'Rebuild tags', repair: 'Repair existing tags', full: 'Full auto-tagging', strip: 'Strip tags' }
+const suffix = { retag: 'retagged', general: 'general', rebuild: 'rebuilt', repair: 'repaired', full: 'fully-tagged', strip: 'stripped' }
 const options = {
   running: 'Artifact repeated headers and footers',
   numbers: 'Artifact page numbers',
@@ -46,7 +46,7 @@ async function readFile(file) {
 }
 const mode = () => document.querySelector('[name="mode"]:checked').value
 const routeMode = (entry, choice) => choice === 'auto' ?
-  entry.info.general ? 'general' : entry.info.plan ? 'rebuild' : entry.info.tagged ? 'repair' : 'full' : choice
+  entry.info.general?.fresh?.auto ? 'retag' : entry.info.general ? 'general' : entry.info.plan ? 'rebuild' : entry.info.tagged ? 'repair' : 'full' : choice
 const autoGlyphs = byId('auto-glyphs')
 autoGlyphs.onchange = () => {
   for (const entry of queue) entry.removals = null
@@ -97,6 +97,11 @@ byId('settings').onchange = () => {
 function incompatible(entry, choice) {
   if (!entry.info) return entry.error || 'Inspecting…'
   if (choice === 'strip') return ''
+  if (routeMode(entry,choice)==='retag') {
+    if (!entry.info.general) return 'Use Auto for this recognized layout.'
+    if (!entry.info.general.fresh && entry.info.general.figs?.length) return 'Use General to keep figure descriptions.'
+    return ''
+  }
   if (entry.info.general) {
     if (!['general','auto'].includes(choice)) return 'Choose Auto or General for this layout.'
     if (entry.info.general.problem) return entry.info.general.problem
@@ -213,7 +218,7 @@ function fillTitle(entry) {
 function suggestTitle(entry) {
   const format = entry.info.format
   entry.parts = entry.info.plan || entry.info.general ? null : titleParts(entry.file.name, formats[format] && format !== 'unknown' ? formats[format] : '')
-  if (entry.info.general) entry.titleKey = ''
+  if (entry.info.general) entry.titleKey = entry.freshKey = ''
   entry.title = entry.info.general ? '' : entry.info.plan?.title || formatTitle(entry.parts)
   if (entry === selected) fillTitle(entry)
 }
@@ -252,7 +257,7 @@ function titleSettings(entry) {
 }
 function titleChanged(entry) {
   if (!entry.output || entry.output.report.mode === 'strip') return false
-  if (['rebuild','general'].includes(entry.output.report.mode) &&
+  if (['rebuild','general','retag'].includes(entry.output.report.mode) &&
       (entry.figureSettings !== figureSettings(entry) || entry.output.report.options.metadata !== preferences.metadata)) return true
   const opts = entry.output.report.options
   const {customTitle, summaryStyle} = titleSettings(entry)
@@ -262,7 +267,8 @@ function titleChanged(entry) {
 const titleSource = byId('title-source')
 titleSource.onchange = () => {
   if (!selected || busy) return
-  selected.titleKey = titleSource.value
+  if(routeMode(selected,mode())==='retag')selected.freshKey=titleSource.value
+  else selected.titleKey = titleSource.value
   updateTitle()
 }
 let shownChoices
@@ -274,21 +280,24 @@ function showTitleSettings() {
   byId('reset-title').disabled = titleInput.disabled
   const general = selected?.info?.general
   const guided = !!(selected?.info?.plan || general)
-  const choices = general?.choices
+  const fresh=general && routeMode(selected,mode())==='retag'
+  const source=fresh?general.fresh:general
+  const key=fresh?selected.freshKey:selected?.titleKey
+  const choices = source?.choices
   byId('main-heading').hidden = !choices
   if (choices !== shownChoices) {
     shownChoices = choices
-    const auto = choices?.find(c=>c.key===general.suggested)
+    const auto = choices?.find(c=>c.key===source.suggested)
     titleSource.replaceChildren(new Option(auto ? 'Auto · '+auto.label : 'Auto · Review H1 after processing',''))
     for (const c of choices || []) titleSource.add(new Option(c.label,c.key))
   }
   titleSource.disabled = busy || !choices?.length
   byId('heading-help').textContent = !choices?.length ?
     'No title candidates found. Processing will continue with a draft for manual H1 review.' :
-    selected?.titleKey ? 'This text will become the H1. Select Auto to restore automatic detection.' :
-    general.suggested ? 'Check the suggested title against the preview. You can select another line.' :
+    key ? 'This text will become the H1. Select Auto to restore automatic detection.' :
+    source.suggested ? 'Check the suggested title against the preview. You can select another line.' :
     'You can process now. Choose a title line if available, or review the H1 in the exported draft.'
-  titleSource.value = selected?.titleKey || ''
+  titleSource.value = key || ''
   titleInput.placeholder = general?.title || 'Leave blank for automatic settings'
   byId('title-editor').querySelector('.title-parts').hidden = guided
   byId('batch-title').hidden = guided || queue.filter(e=>e.parts).length < 2
@@ -349,7 +358,7 @@ function refresh() {
         (pdfUa1.identified ? 'PDF/UA-1 ID included' : 'No PDF/UA-1 ID') + ' · ' + brief
       output = modes[mode] + ' · Output ready · ' + detail + (entry.output.glyphs?.length ? ' · ' + entry.output.report.deletedGlyphs.length + '/' + entry.output.glyphs.length + ' glyphs removed' : '')
     }
-    if (!entry.output && !reason && entry.info?.general && !entry.titleKey && !entry.info.general.suggested) output = 'H1 needs review · Processing available'
+    if (!entry.output && !reason && entry.info?.general && routeMode(entry,choice)==='general' && !entry.titleKey && !entry.info.general.suggested) output = 'H1 needs review · Processing available'
     if (entry.output?.report.draft) output = 'Draft ready · H1 required before distribution'
     else if (entry.output?.report.headingReview) output += ' · Check inferred H1'
     if (titleChanged(entry)) output = 'Settings changed · Process again'
@@ -366,14 +375,15 @@ function refresh() {
     'Process ' + (eligible ? eligible + ' ' : '') + (eligible === 1 ? 'PDF' : 'PDFs')
   byId('options').hidden = mode() === 'strip'
   byId('strip-message').hidden = mode() !== 'strip'
-  const general = choice==='general' || choice==='auto' && queue.some(e=>e.info?.general)
-  const onlyGeneral = choice==='general' || general && queue.every(e=>e.info?.general)
+  const retag = choice==='retag' || choice==='auto' && queue.some(e=>e.info?.general?.fresh?.auto)
+  const general = choice==='general' || choice==='auto' && queue.some(e=>e.info?.general&&!e.info.general.fresh?.auto)
+  const onlyGeneral = choice==='general' || choice==='retag' || (retag||general) && queue.every(e=>e.info?.general)
   const guided = choice === 'auto' && queue.some(e=>e.info?.plan)
   const onlyGuided = guided && queue.every(e=>e.info?.plan)
   if (onlyGuided) byId('options').hidden = true
   byId('metadata-choice').hidden = !onlyGuided
   byId('guided-metadata').checked = preferences.metadata
-  const full = choice === 'full' || choice === 'auto'
+  const full = choice === 'full' || choice === 'auto' || choice === 'retag'
   const limited = mode() === 'repair' && !preferences.tables
   // Full and mixed batches always build grids. Keep Repair's preference.
   byId('tables-control').hidden = full
@@ -385,6 +395,7 @@ function refresh() {
     byId(key).disabled = disabled
   }
   const notes = []
+  if (retag) notes.push('Strip and retag builds from the untagged copy. Field order and links are rebuilt automatically for forms. Review the new headings, tables and tab order. Choose General to repair existing tags instead.')
   if (general) notes.push('General keeps existing reading order. Untagged pages use top-to-bottom order. Check the selected H1, table headers and links. Glyphs are never deleted in General.')
   if (guided) notes.push('Rebuild tags uses the original reading order and fixed heading and link repairs. Only metadata and figure settings apply to those files. Editing removes original content credentials.')
   if (limited) notes.push('Limited repair keeps the existing tag tree. Turn on Reconstruct tables to repair grids, mark artifacts and correct reading order.')
@@ -399,7 +410,7 @@ function refresh() {
     'Keeps flagged characters for manual review in Results.'
   uaHint.hidden = mode() === 'strip'
   byId('totals-option').hidden = onlyGeneral || onlyGuided || uaHint.hidden
-  uaHint.textContent = onlyGeneral ? 'General exports need external validation before PDF/UA identification.' : onlyGuided ? 'Rebuilt files require external validation before PDF/UA identification.' : enabled === Object.keys(options).length ?
+  uaHint.textContent = onlyGeneral ? 'These exports need external validation before PDF/UA identification.' : onlyGuided ? 'Rebuilt files require external validation before PDF/UA identification.' : enabled === Object.keys(options).length ?
     'PDF/UA-1 identification is automatic for eligible files.' :
     'PDF/UA-1 identification is off while any remediation option is disabled.'
   if (queue.some(e => e.inBatch && e.output?.report.mode !== 'strip' &&
@@ -893,6 +904,7 @@ function showResults(entry) {
   pdf.disabled = json.disabled = Boolean(titleChanged(entry))
   if (report.options.customTitle) results.append(el('p','PDF title · ' + report.options.customTitle, 'verification'))
   actions.append(pdf, json)
+  if (report.baselineVerified) results.append(el('p','Stripped copy verified. New tags were built from the reopened PDF.','verification'))
   if (entry.output.baseline) {
     const baseline = el('button', 'Download stripped copy', 'button')
     baseline.onclick = () => download(entry.output.baseline, stem(entry.file.name)+'-stripped.pdf','application/pdf')
@@ -935,8 +947,8 @@ function showResults(entry) {
     tables: 'Tables reconstructed', emptyCells: 'Empty cells added', scopes: 'Header scopes set',
     summaries: 'Summaries updated', links: report.limited ? 'Link descriptions set' : 'Annotations linked'
   }
-  if (report.mode === 'general') {
-    labels.tables = report.existingTags ? 'Existing tables reviewed' : 'Tables created'
+  if (report.mode === 'general' || report.mode==='retag') {
+    labels.tables = report.existingTags && report.mode!=='retag' ? 'Existing tables reviewed' : 'Tables created'
     labels.figures = 'Figures retained'
     if (report.existingTags && !report.emptyCells) delete labels.emptyCells
     if (report.recoveryPages) {
@@ -1010,6 +1022,7 @@ byId('process').onclick = async () => {
       entry.output = await processPDF(await readFile(entry.file), {
         ...settings, mode, ...titleSettings(entry), removeGlyphs,
         ...(['rebuild','general'].includes(mode) && {artifact:entry.artifact, alts:entry.alts}),
+        ...(mode==='retag' && {titleKey:entry.freshKey||''}),
         ...(mode==='general' && {titleKey:entry.titleKey}), autoGlyphs: autoGlyphs.checked && entry.removals === null
       }, update)
       entry.figureSettings = figureSettings(entry)
@@ -1134,11 +1147,11 @@ function reviewGlyphs(entry) {
 
 // Figure edits belong to the selected file, including when switching rows.
 const figurePanel=byId('figures'), art=byId('manual-art'), figs=byId('manual-figs')
-const figureSettings = entry => JSON.stringify([entry.titleKey,entry.artifact ? true : entry.alts])
+const figureSettings = entry => JSON.stringify([entry.titleKey,entry.freshKey,entry.artifact ? true : entry.alts])
 let shown=null, renderingFigures=null
 byId('guided-metadata').onchange = event => { preferences.metadata=event.target.checked }
 function refreshFigures(){
-  const entry=(mode()==='auto'||mode()==='general'&&selected?.info?.general) && selected?.alts?.length ? selected : null
+  const entry=(mode()==='auto'&&selected?.info&&routeMode(selected,'auto')!=='retag'||mode()==='general'&&selected?.info?.general) && selected?.alts?.length ? selected : null
   if(shown!==entry){
     shown=entry
     renderingFigures?.destroy().catch(()=>{})

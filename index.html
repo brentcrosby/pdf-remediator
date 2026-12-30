@@ -176,7 +176,11 @@
             <legend>Processing mode</legend>
             <label class="mode">
               <input type="radio" name="mode" value="auto" checked>
-              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Detect each layout and use General for unfamiliar PDFs.</span></span>
+              <span><span class="mode-title">Auto <span class="badge">Recommended</span></span><span class="description">Strip and retag recognized checklists. Detect the workflow for other PDFs.</span></span>
+            </label>
+            <label class="mode">
+              <input type="radio" name="mode" value="retag">
+              <span><span class="mode-title">Strip and retag</span><span class="description">Remove tags from a copy and build a new structure from the page layout. Keep fillable controls.</span></span>
             </label>
             <label class="mode">
               <input type="radio" name="mode" value="general">
@@ -247,7 +251,8 @@
   <dialog id="guide" aria-labelledby="guide-title">
     <div class="dialog-title"><h2 id="guide-title">User guide</h2><button class="plain square close" aria-label="Close"><svg class="icon"><use href="#cross"/></svg></button></div>
     <p>Choose PDFs or a folder, including subfolders. Files stay on this device. <strong>Auto</strong> checks each file separately and flags unsupported layouts.</p>
-    <p><strong>General</strong> runs automatically on unfamiliar layouts. Select it directly to process just those files. Main heading (H1) is automatic. Choose another line to override it. If no reliable title is found, you can still download a draft and finish the heading in Acrobat. ZIP downloads include drafts. The PDF title field sets metadata. Review figures with missing descriptions before processing.</p>
+    <p><strong>Strip and retag</strong> runs automatically on supported fillable checklists. It reopens a verified untagged copy and rebuilds the reading order, headings, forms, tables and links. Download PDF gives you the retagged result. Download stripped copy gives you the inaccessible intermediate file. Only the retagged PDF goes in the ZIP. To preserve existing tags instead, choose General.</p>
+    <p><strong>General</strong> runs automatically on other unfamiliar layouts. Select it directly to process just those files. Main heading (H1) is automatic. Choose another line to override it. If no reliable title is found, you can still download a draft and finish the heading in Acrobat. ZIP downloads include drafts. The PDF title field sets metadata. Review figures with missing descriptions before processing.</p>
     <p>For tagged PDFs, General keeps the original reading order, repairs headings and parent references, and checks tables and links. For untagged PDFs, it uses line positions, font sizes and spacing. Review every inferred table, list and repeated page element. Scans need OCR. Auto and General can repair tagged fillable forms with individual or grouped controls. Check keyboard order, labels and field formatting after export. Signed files and custom scripts require separate review. General exports require external validation.</p>
     <p>Some layouts need the original tags to rebuild reading order. For these files, Auto uses a fixed set of repairs for the structure, headings and links. Editing removes original content credentials. A local file link may be replaced by its matching adjacent web link. Results includes a separate untagged copy. Verify the rebuilt PDF externally before adding PDF/UA identification.</p>
     <p>When <strong>Review figures</strong> appears, expand it to check descriptions. Only artifact all figures if every figure in that file is decorative.</p>

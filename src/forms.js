@@ -51,11 +51,11 @@ function validateActions(doc) {
   }
 }
 
-export function checkFields(doc){
+export function checkFields(doc,requireTree=true){
   const acro=get(doc.catalog,'AcroForm'),fields=list(get(acro,'Fields'))
   requireForm(!get(acro,'SigFlags')?.asNumber?.(),signature)
   validateActions(doc)
-  requireForm(get(doc.catalog,'StructTreeRoot'),'Interactive forms need an existing tag tree. Auto-tag an unsigned copy in Acrobat first.')
+  requireForm(!requireTree || get(doc.catalog,'StructTreeRoot'),'Interactive forms need an existing tag tree. Auto-tag an unsigned copy in Acrobat first.')
   const widgets=new Map(), snapshot=[String(acro),fields.map(String)], indexed=new Map(), visited=new Set()
   function visit(ref,ft,label,depth){
     const d=doc.context.lookup(ref)
@@ -210,12 +210,16 @@ export function repairForms(doc,tree,fields,r,o){
   // The general writer recreates the reverse index from the live forward tree.
   drop(tree.root,'ParentTree')
   sweep(ctx)
+  cleanFontHints(ctx)
+  r.manual.push('Check tooltips, keyboard order, list nesting and field formatting in Acrobat. Field scripts were preserved without running them.')
+  return updated
+}
+
+export function cleanFontHints(ctx){
   for(const [,d] of ctx.enumerateIndirectObjects()){
     if(d instanceof PDFDict && name(get(d,'Type'))==='FontDescriptor' &&
       /^[A-Z]{6}\+/.test(name(get(d,'FontName'))) && (get(d,'FontFile2')||get(d,'FontFile3')))drop(d,'CIDSet')
   }
-  r.manual.push('Check tooltips, keyboard order, list nesting and field formatting in Acrobat. Field scripts were preserved without running them.')
-  return updated
 }
 
 // This particular group is a series of independently labelled inputs on

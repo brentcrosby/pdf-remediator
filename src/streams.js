@@ -190,7 +190,7 @@ function textFont(dict) {
     return [cmap.get(b) ?? char, w / 1000]
   }
 }
-export function readPage(page, index, strip = false, review = null) {
+export function readPage(page, index, strip = false, review = null, replacements = null) {
   const { node } = page,
     ctx = node.context,
     resources = node.Resources(),
@@ -378,6 +378,10 @@ export function readPage(page, index, strip = false, review = null) {
         if (k === '/MCID') mcid = Number(v)
         else if (['/ActualText', '/Lang', '/E', '/Alt'].includes(k)) keep.push(k + ' ' + v)
       }
+      if (strip && replacements?.has(mcid)) {
+        if (!keep.some(x=>x.startsWith('/ActualText '))) keep.push('/ActualText '+replacements.get(mcid))
+        replacements.delete(mcid)
+      }
       if (mcid != null) markedCount++
       if (keep.length) block++
       marks.push({ mcid, keep: keep.length, artifact:a[0]==='/Artifact' })
@@ -388,6 +392,9 @@ export function readPage(page, index, strip = false, review = null) {
       if (mark.keep) block++
       if (mark.layer) layerBoundary('EMC')
       else edits.push({ start, end, replace: mark.keep ? 'EMC' : '' })
+    } else if (op === 'MP' && a[0] === '/TouchUp_TextEdit' && replacements) {
+      // Acrobat editing point, no painting or semantic operands.
+      if (strip) edits.push({start,end,replace:''})
     } else if (op === 'DP' || op === 'MP') throw Error('Marked content points require manual review.')
     else if (strip) position++
     else

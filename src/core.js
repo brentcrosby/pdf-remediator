@@ -21,14 +21,18 @@ import { finishUa, verifyIdentification } from './ua.js'
 import { normalizeCID, verifyPreservedResources } from './features.js'
 import { inspect as inspectDocument } from './document.js'
 import { generalInfo, generalPDF } from './general.js'
+import { retagInfo, stripAndRetag } from './retag.js'
 import { manual, sourcePlan } from './manual.js'
-export const inspect = bytes => inspectDocument(bytes, sourcePlan, generalInfo)
+export const inspect = bytes => inspectDocument(bytes, sourcePlan, (doc,tree)=>{
+  const info=generalInfo(doc,tree), fresh=retagInfo(doc)
+  return fresh?{...info,fresh}:info
+})
 
 // The remediator mutates a separate in-memory document. Always rescan the
 // original bytes and the serialized copy rather than trusting the repair plan.
 async function auditCopies(input, output, report, progress, recheck) {
   const started = performance.now()
-  report.version = '0.12.0'
+  report.version = '0.13.0'
   report.sha256 = null
   report.pac3Executed = false
   for (const [field, bytes, description, fraction] of [
@@ -218,12 +222,12 @@ export async function processPDF(bytes, opts = {}, onProgress = () => {}) {
   if (/[\x00-\x1f\ufffe\uffff\ud800-\udfff]/u.test(custom)) throw Error('Use a single line of valid text for the PDF title.')
   options.customTitle = custom
   options.summaryTitle = options.summaries && options.summaryStyle !== 'automatic' ? custom : ''
-  if (!['strip', 'repair', 'full', 'rebuild', 'general'].includes(mode)) throw Error('Unknown processing mode.')
+  if (!['strip', 'repair', 'full', 'rebuild', 'general', 'retag'].includes(mode)) throw Error('Unknown processing mode.')
   onProgress(0.02, 'Inspecting the original PDF')
   const doc = await load(bytes),
     tree = inspectTree(doc)
-  if (mode === 'general') {
-    const result = await generalPDF(doc, tree, options, onProgress)
+  if (mode === 'general' || mode === 'retag') {
+    const result = await (mode==='retag'?stripAndRetag:generalPDF)(doc, tree, options, onProgress)
     result.bytes = await auditCopies(bytes, result.bytes, result.report, onProgress)
     result.report.timeMs = Math.round(performance.now() - start)
     onProgress(1, 'General export ready for review')

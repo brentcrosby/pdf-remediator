@@ -105,7 +105,7 @@ export function uaDecision(report) {
   const { mode, options, limited, preflight: scan } = report
   if (mode === 'strip') return result('stripped', 'Stripped copies always omit PDF/UA identification.')
   if (mode === 'general') return withhold('General exports need manual review and external validation before identification.')
-  if (mode === 'rebuild') return withhold('A rebuilt reading order requires external validation before identification.')
+  if (mode === 'rebuild' || mode === 'retag') return withhold('A rebuilt reading order requires external validation before identification.')
   if (!options.metadata) return result('disabled', 'Document metadata updates are off.')
   if (limited || Object.values(options).includes(false))
     return withhold('Full remediation settings are required for automatic identification.')

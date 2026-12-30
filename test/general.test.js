@@ -353,3 +353,45 @@ test('the unique page title survives a stale pointer and a changed stream identi
   assert.equal(tree.byMC.get('0:999').role,'H1')
   assert.equal(String(tree.byMC.get('0:999').ref),String(h.ref))
 })
+
+test('strip and retag builds from a verified baseline and ignores stale structure and content IDs',async()=>{
+  const doc=await load(await fillable()), tree=inspectTree(doc), p=doc.getPage(0)
+  // Deliberately break the old heading order and repeat every identifier.
+  for(const n of tree.nodes.filter(n=>n.role==='H1'))n.d.set(N('S'),N('H6'))
+  content(p,'/TouchUp_TextEdit MP\n'+streamText(p).replace(/\/MCID\s*\d+/g,'/MCID 4'))
+  const input=await save(doc)
+  const info=await inspect(input)
+  const key=info.general.fresh.choices.find(c=>c.label==='Community budget').key
+  const result=await processPDF(input,{mode:'retag',titleKey:key})
+  const base=await load(result.baseline), clean=inspectTree(base)
+  assert.ok(!clean.root)
+  for(const [i,page] of base.getPages().entries()){
+    assert.equal(readPage(page,i,true).markedCount,0)
+    assert.equal(get(page.node,'StructParents'),undefined)
+    assert.ok(annotations(page).every(w=>!get(w.dict,'StructParent')))
+  }
+  const output=await load(result.bytes),after=inspectTree(output)
+  assert.ok(result.report.baselineVerified)
+  assert.equal(result.report.reusedTags,0)
+  assert.equal(result.report.retainedMCIDs,0)
+  assert.equal(result.report.widgets,2)
+  assert.equal(result.report.h1,1)
+  assert.equal(after.nodes.filter(n=>n.role==='Form').length,2)
+  assert.ok(Object.values(after.problems).every(x=>!x))
+  const again=await processPDF(result.baseline,{mode:'retag',titleKey:key})
+  assert.deepEqual(inspectTree(await load(again.bytes)).nodes.map(n=>[n.role,n.ids]),after.nodes.map(n=>[n.role,n.ids]))
+  assert.equal((await inspect(input)).tags,info.tags)
+})
+
+test('a clean rebuild handles a regular text table and leaves signed or scripted forms blocked',async()=>{
+  const input=(await run(await sample())).bytes
+  const rebuilt=await processPDF(input,{mode:'retag'})
+  assert.equal(rebuilt.report.reusedTags,0)
+  assert.equal(rebuilt.report.h1,1)
+  assert.equal(rebuilt.report.tables,2)
+  assert.equal(rebuilt.report.links,2)
+  assert.equal(rebuilt.report.pdfUa1.identified,false)
+  await assert.rejects(processPDF(await fillable(d=>d.set(N('FT'),N('Sig'))),{mode:'retag'}),/signature/)
+  const scripted=await fillable(d=>get(get(d,'AA'),'F').set(N('JS'),PDFString.of('extra();')))
+  await assert.rejects(processPDF(scripted,{mode:'retag'}),/unsupported PDF action/)
+})

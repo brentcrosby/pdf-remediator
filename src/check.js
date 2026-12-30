@@ -1078,7 +1078,7 @@ export async function scan(input) {
   )
   checks.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group))
   return {
-    version: '0.12.0',
+    version: '0.13.0',
     pac3Executed: false,
     tool: 'PDF Remediator preflight',
     format,
