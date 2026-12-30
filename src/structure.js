@@ -31,8 +31,46 @@ function usefulSummary(doc, s) {
     !/^(?:dist(?:rict)?\s*\d+|table\s*\d*$|summary$)/i.test(s)
   )
 }
+function nextPageIndex(plan,i){
+  function firstPage(n){
+    if(!n.role)return n.page
+    if(n.annotation)return n.annotation.page
+    for(const child of n.kids){
+      const page=firstPage(child)
+      if(page!=null)return page
+    }
+  }
+  const next=plan.findIndex(n=>firstPage(n)>i)
+  return next<0?plan.length:next
+}
 function annotateLinks(doc, parsed, plan, tree, options, report) {
   const links = []
+  const fresh=options.mode==='retag'
+  const owners=new Map()
+  function index(node){
+    for(const k of node.kids){
+      if(k.role)index(k)
+      else if(node.role!=='Artifact')owners.set(k,node)
+    }
+  }
+  if(fresh)plan.forEach(index)
+  const normalize=s=>s?.trim().replace(/%20/gi,' ').replace(/\s+/g,'')||''
+  function exactText(runs,target){
+    const wanted=normalize(target)
+    if(!wanted)return []
+    const candidates=[]
+    for(let j=0;j<runs.length;j++){
+      const start=runs[j],owner=owners.get(start)
+      if(!owner||!start.text.trim())continue
+      let text=''
+      for(let k=j;k<runs.length && k<j+256 && owners.get(runs[k])===owner;k++){
+        text+=normalize(runs[k].text)
+        if(!wanted.startsWith(text))break
+        if(text===wanted){candidates.push(runs.slice(j,k+1));break}
+      }
+    }
+    return candidates
+  }
   for (const [i, p] of doc.getPages().entries()) {
     for (const { ref, dict } of annotations(p)) {
       if (options.mode === 'retag' && name(get(dict,'Subtype'))==='Widget') continue
@@ -42,7 +80,7 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
         throw Error('Invalid link rectangle on page ' + (i + 1))
       const uri = name(get(get(dict, 'A'), 'URI'))
       const old = tree.ann.get(String(ref))
-      const matches = parsed[i].runs.filter((t) => {
+      let matches = parsed[i].runs.filter((t) => {
         const y = parsed[i].height - t.y + t.height * 0.28
         return (
           t.x < Math.max(x0, x1) - 0.2 &&
@@ -51,6 +89,20 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
           y <= Math.max(y0, y1) + 1
         )
       })
+      const description=name(get(dict,'Contents'))?.trim()
+      if(fresh){
+        matches=matches.filter(t=>owners.has(t)&&t.text.trim())
+        // A single visible URL is stronger evidence than an offset hot spot.
+        // Never use the destination to silently change a rectangle or action.
+        let exact=exactText(parsed[i].runs,uri)
+        if(!exact.length && description)exact=exactText(parsed[i].runs,description)
+        const nearby=exact.filter(group=>group.some(t=>matches.includes(t)))
+        const selected=nearby.length===1?nearby[0]:exact.length===1&&!matches.length?exact[0]:null
+        if(selected){
+          if(!nearby.length)report.warnings.push('Page '+(i+1)+' has an offset link. Matched unique text. Review the clickable area in Acrobat.')
+          matches=selected
+        }
+      }
       const label = linkLabel(
         options.mode === 'general' ? '' : uri,
         name(get(dict, 'Contents')) ||
@@ -70,6 +122,21 @@ function annotateLinks(doc, parsed, plan, tree, options, report) {
         ;(previous.extraAnnotations??=[]).push({ref,dict,page:i})
         report.links++
         continue
+      }
+      if(fresh && (!matches.length || matches.some(t=>t.link||owners.get(t)!==owners.get(matches[0])))){
+        // Retain conflicting hot spots independently. Do not steal another
+        // link's text, duplicate page content or discard the annotation.
+        const dest=get(dict,'Dest')||get(get(dict,'A'),'D')
+        const page=doc.getPages().findIndex(p=>p.ref===list(dest)[0])
+        const accessible=description||uri?.trim()||name(dest)?.trim()||(page>=0?'Go to page '+(page+1):'')
+        if(accessible){
+          const standalone=span('Link',[],{annotation:{ref,dict,page:i},label:accessible})
+          const next=nextPageIndex(plan,i)
+          plan.splice(next,0,span('P',[standalone]))
+          report.links++
+          report.warnings.push('Page '+(i+1)+' has a link with uncertain visible text. Its annotation and destination were retained. Check its label, rectangle and reading order in Acrobat.')
+          continue
+        }
       }
       if (!matches.length || matches.some((t) => t.link) || !label)
         throw Error(

@@ -64,7 +64,7 @@ export function diagnostics(doc, tree, format) {
   const label = format === 'unknown' ? 'General layout' : 'Layout recognized'
   const state = (value, used) => !value ? 'absent' : used ? 'present' : 'empty'
   return [
-    'PDF Remediator v0.15.0 · ' + label + ' · ' + (tree.root ? 'tag tree present' : 'untagged'),
+    'PDF Remediator v0.15.1 · ' + label + ' · ' + (tree.root ? 'tag tree present' : 'untagged'),
     'Layer settings (OCProperties) · ' + state(f.oc, f.layers || f.groups.length) +
       (f.oc ? ' · ' + f.layers + ' listed groups' : ''),
     'Portfolio (Collection) · ' + state(f.collection, f.portfolio),

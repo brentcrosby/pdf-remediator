@@ -346,6 +346,7 @@ export async function stripAndRetag(doc,tree,o,progress){
   }
   check(after.nodes.filter(n=>n.role==='H1').length===(r.draft?0:1),'Unexpected H1 count.')
   for(const [i,p] of output.getPages().entries()){
+    check(raw(p.node,'Tabs')===N('S'),'Page '+(i+1)+' failed tab order verification.')
     verifyPage(pages[i],p,parsed[i],i)
     const before=annotations(pages[i]), now=annotations(p)
     check(now.length===before.length && now.every(({ref,dict},j)=>

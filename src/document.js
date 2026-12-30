@@ -324,7 +324,7 @@ export function stripTags(doc, parsed) {
   drop(doc.catalog, 'StructTreeRoot', 'MarkInfo')
   for (const [i, page] of doc.getPages().entries()) {
     drop(page.node, 'StructParents')
-    if (name(get(page.node, 'Tabs')) === 'S') drop(page.node, 'Tabs')
+    if (!['/R','/C'].includes(String(raw(page.node,'Tabs')))) drop(page.node,'Tabs')
     for (const { dict } of annotations(page)) drop(dict, 'StructParent')
     page.node.set(N('Contents'), doc.context.register(doc.context.flateStream(parsed[i].render())))
   }

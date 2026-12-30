@@ -427,3 +427,27 @@ test('fresh form export embeds an implicit checkbox font and displays the entere
   assert.match(decode(get(font,'ToUnicode')),/<34> <2714>/)
   assert.equal(decode(ap),'BT /ZaDb 10 Tf (4) Tj ET')
 })
+
+test('retag recovers offset and overlapping form links and replaces invalid tab order',async()=>{
+  const doc=await load(await fillable()),ctx=doc.context,p=doc.getPage(1)
+  p.node.set(N('Tabs'),N('A'))
+  const refs=['one','one','two'].map((id,j)=>ctx.register(ctx.obj({
+    Type:'Annot',Subtype:'Link',P:p.ref,Rect:j?[54,558,149,575]:[5,5,8,8],
+    Contents:PDFString.of('More information'),
+    A:{S:'URI',URI:PDFString.of('https://example.org/'+id)}
+  })))
+  p.node.set(N('Annots'),ctx.obj(refs))
+  const result=await processPDF(await save(doc),{mode:'retag'})
+  const after=await load(result.bytes),tree=inspectTree(after)
+  assert.equal(result.report.links,3)
+  assert.ok(result.report.warnings.some(s=>s.includes('offset link')))
+  assert.ok(result.report.warnings.some(s=>s.includes('uncertain visible text')))
+  assert.equal(get((await load(result.baseline)).getPage(1).node,'Tabs'),undefined)
+  for(const page of after.getPages())assert.equal(get(page.node,'Tabs'),N('S'))
+  const owners=refs.map(ref=>tree.ann.get(String(ref)))
+  assert.ok(owners.every(n=>n.role==='Link'))
+  assert.equal(owners[0],owners[1])
+  assert.notEqual(owners[0],owners[2])
+  assert.ok(owners[0].ids.length)
+  assert.ok(Object.values(tree.problems).every(x=>!x))
+})
