@@ -155,3 +155,52 @@ test('tagged plain text with a standalone span and no title is eligible for repa
   assert.equal(result.report.h1,1)
   assert.match(result.report.headingReview,/Community budget/)
 })
+
+async function fillable(change){
+  const d=await load((await run(await sample({link:false}))).bytes)
+  const p=d.getPage(0),ctx=d.context,tree=inspectTree(d)
+  const li=tree.nodes.find(n=>n.role==='LI')
+  const fields=['Amount','Cost'].map((label,i)=>{
+    const dict=ctx.obj({Type:'Annot',Subtype:'Widget',P:p.ref,FT:'Tx',Rect:[50,100+i*25,150,120+i*25],
+      T:PDFString.of(label),TU:PDFString.of(label),V:PDFString.of('17.56'),
+      AA:{F:{S:'JavaScript',JS:PDFString.of('AFNumber_Format(2, 0, 0, 0, "", true);')}}})
+    if(!i)change?.(dict,ctx)
+    return ctx.register(dict)
+  })
+  p.node.set(N('Annots'),ctx.obj(fields))
+  d.catalog.set(N('AcroForm'),ctx.obj({Fields:fields}))
+  const ref=ctx.register(ctx.obj({Type:'StructElem',S:'Form',P:li.ref,
+    K:fields.map(Obj=>({Type:'OBJR',Obj,Pg:p.ref}))}))
+  li.d.set(N('K'),ctx.obj([...li.kids.map(n=>n.ref),ref]))
+  return save(d)
+}
+
+test('tagged forms preserve values, split controls and place widgets in the list body',async()=>{
+  const input=await fillable()
+  const result=await run(input), d=await load(result.bytes), tree=inspectTree(d)
+  assert.equal(result.report.widgets,2)
+  assert.equal(result.report.splitControls,1)
+  assert.equal(result.report.h1,1)
+  assert.ok(Object.values(tree.problems).every(x=>!x))
+  const controls=annotations(d.getPage(0))
+  assert.equal(controls.length,2)
+  for(const {ref,dict} of controls){
+    const owner=tree.ann.get(String(ref))
+    assert.equal(owner.role,'Form')
+    assert.equal(owner.parent.role,'LBody')
+    assert.equal(name(get(dict,'V')),'17.56')
+    assert.equal(name(get(get(get(dict,'AA'),'F'),'JS')),'AFNumber_Format(2, 0, 0, 0, "", true);')
+  }
+  assert.equal((await run(result.bytes)).report.splitControls,0)
+  await assert.rejects(processPDF(input,{mode:'strip'}),/interactive form/)
+})
+
+test('unsupported actions and signature markers still stop export',async()=>{
+  for(const change of [
+    d=>get(get(d,'AA'),'F').set(N('JS'),PDFString.of('AFNumber_Format(2, 0, 0, 0, "", true); extra();')),
+    (d,c)=>get(get(d,'AA'),'F').set(N('Next'),c.obj({S:'Launch'})),
+    (d,c)=>d.set(N('A'),c.obj({S:'JavaScript',JS:PDFString.of('extra();')}))
+  ])await assert.rejects(run(await fillable(change)),/unsupported PDF action/)
+  await assert.rejects(run(await fillable(d=>d.set(N('FT'),N('Sig')))),/signature/)
+  await assert.rejects(run(await fillable(d=>drop(d,'TU'))),/tooltip/)
+})

@@ -25,15 +25,18 @@ export async function load(bytes) {
   if (!doc.getPageCount() || doc.getPageCount() > 400) throw Error('Select a PDF with 1–400 pages.')
   return doc
 }
-export function preflight(doc, strip, retainActual = false) {
+export function preflight(doc, strip, retainActual = false, validateFields = null) {
   const c = doc.catalog
-  if (get(c, 'Perms') || list(get(get(c, 'AcroForm'), 'Fields')).length || get(get(c, 'AcroForm'), 'XFA'))
-    throw Error('Signed documents and interactive forms are outside the safe processing scope.')
+  if (get(c,'Perms')) throw Error('A signature or certification requires the unsigned source PDF.')
+  if (get(get(c,'AcroForm'),'XFA')) throw Error('Interactive XFA forms require separate review.')
+  if (!validateFields && list(get(get(c,'AcroForm'),'Fields')).length)
+    throw Error('Use Auto or General to repair a tagged interactive form. Stripping form tags is unsupported.')
   // A save from Acrobat can leave empty indexes and unused objects. Inspect
   // live resources before deciding which operations can be performed.
   sweep(doc.context)
   const f = features(doc)
-  if (f.active) throw Error('A signature or active PDF action requires separate review.')
+  if (validateFields) validateFields(doc)
+  else if (f.active) throw Error('A signature or active PDF action requires separate review.')
   if (f.names < 0) throw Error('The attachment index is malformed. Check Embedded Files in Acrobat.')
   if (f.portfolio)
     throw Error('This PDF is a portfolio. Open the individual report inside it and select that PDF.')

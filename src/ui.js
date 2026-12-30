@@ -154,7 +154,9 @@ function failureCategory(error) {
   if (/layer|optional content|OCProperties/i.test(error)) return 'Layer'
   if (/portfolio/i.test(error)) return 'Portfolio'
   if (/attachment|embedded file|associated file/i.test(error)) return 'Attachment'
-  if (/signed|signature|active PDF action|interactive form/i.test(error)) return 'Signature, action or form'
+  if (/signed|signature|certification/i.test(error)) return 'Signature or certification'
+  if (/PDF action/i.test(error)) return 'Unsupported action'
+  if (/form|field|widget/i.test(error)) return 'Form structure'
   if (/font|glyph|encoding|unicode|\bCID\b|two-byte/i.test(error)) return 'Font or encoding'
   if (/limit|memory|minutes/i.test(error)) return 'Processing limit'
   if (/template|report format/i.test(error)) return 'Template'
@@ -937,6 +939,11 @@ function showResults(entry) {
   if (report.mode === 'repair') {
     labels.existingTables = 'Original tables'
     labels.unassociatedInputRuns = 'Input text runs outside tags'
+  }
+  if (report.widgets) {
+    labels.widgets = 'Form controls verified'
+    labels.staleControls = 'Obsolete field references removed'
+    labels.splitControls = 'Grouped field tags separated'
   }
   if (report.cidRegistriesReconciled) labels.cidRegistriesReconciled = 'Font registries matched'
   if (report.staleAttributesRemoved) labels.staleAttributesRemoved = 'Stale attributes removed'

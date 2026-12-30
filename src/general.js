@@ -4,7 +4,8 @@ import { PDFDict, PDFRef } from 'pdf-lib'
 import { N, get, raw, list, readPage, operators, decode, bin } from './streams.js'
 import { annotations, inspectTree, load, metadata, name, preflight, save, str, value } from './document.js'
 import { makeTree, oldSummary, writeStructure } from './structure.js'
-import { verifyPreservedResources } from './features.js'
+import { repairForms, checkFields } from './forms.js'
+import { preservedResources, verifyPreservedResources } from './features.js'
 import { verifyIdentification } from './ua.js'
 
 const requireSafe = (ok, why) => { if (!ok) throw Error(why) }
@@ -437,6 +438,13 @@ function existing(doc,tree,a,o,r){
   for(const [i,p] of pages.entries()){
     for(const {ref,dict} of annotations(p)){
       let owner=tree.ann.get(String(ref))
+      if(name(get(dict,'Subtype'))==='Widget'){
+        requireSafe(owner?.role==='Form','Page '+(i+1)+' has a field without its own Form tag.')
+        dict.set(N('StructParent'),ctx.obj(next))
+        entries.push([next++,owner.ref])
+        r.widgets++
+        continue
+      }
       const rect=list(get(dict,'Rect')).map(x=>ctx.lookup(x)?.asNumber?.())
       const matches=a.parsed[i]?.runs.filter(t=>t.text.trim() && t.x+t.width>rect[0] && t.x<rect[2] &&
         p.getHeight()-t.y+t.height*.3>=rect[1]-1 && p.getHeight()-t.y+t.height*.3<=rect[3]+1)||[]
@@ -480,14 +488,16 @@ function existing(doc,tree,a,o,r){
 }
 
 export async function generalPDF(doc,tree,o,progress){
-  const prior=preflight(doc,true,!!tree.root)
-  requireSafe(!prior.layers&&!prior.attachments,'Review layers or attachments separately before general processing.')
+  let fields
+  const fillable=list(get(get(doc.catalog,'AcroForm'),'Fields')).length>0
+  let prior=preflight(doc,true,!!tree.root,fillable?d=>{fields=checkFields(d)}:null)
+  requireSafe(!prior.layers&&(!prior.attachments||fields),'Review layers or attachments separately before general processing.')
   const pages=doc.getPages()
   for(const p of pages){
     const box=p.getCropBox()
-    requireSafe(!p.getRotation().angle && !box.x && !box.y && box.width===p.getWidth() && box.height===p.getHeight(),
+    requireSafe(!p.getRotation().angle && (fields ? box.x===p.getMediaBox().x && box.y===p.getMediaBox().y : !box.x && !box.y) && box.width===p.getWidth() && box.height===p.getHeight(),
       'Rotated or cropped pages need manual review.')
-    requireSafe(annotations(p).every(({ref,dict})=>ref instanceof PDFRef && name(get(dict,'Subtype'))==='Link'),
+    requireSafe(annotations(p).every(({ref,dict})=>ref instanceof PDFRef && (name(get(dict,'Subtype'))==='Link'||fields?.widgets.has(ref))),
       'Review non-link annotations in Acrobat before general processing.')
   }
   progress(.12,'Checking title, structure and page content')
@@ -512,6 +522,19 @@ export async function generalPDF(doc,tree,o,progress){
   if(r.headingReview)r.warnings.push(r.headingReview)
   progress(.4,tree.root?'Repairing the existing tree':'Building tags from text positions')
   let title
+  if(fields){
+    const chosen=tree.nodes[Number(o.titleKey)]?.ref
+    const texts=new Map(tree.nodes.map(n=>[n.ref,a.texts.get(n)]))
+    tree=repairForms(doc,tree,fields,r,o)
+    if(prior.attachments)r.manual.push("An attached file was preserved. Review its accessibility separately.")
+    prior=preservedResources(doc)
+    a.texts=new Map(tree.nodes.map(n=>[n,texts.get(n.ref)]))
+    if(o.titleKey){
+      const selected=tree.nodes.find(n=>n.ref===chosen)
+      requireSafe(selected,'The selected title is missing from the live form.')
+      o.titleKey=String(selected.index)
+    }
+  }
   if(tree.root)title=existing(doc,tree,a,o,r)
   else{
     requireSafe(o.links||!pages.some(p=>annotations(p).length),'Enable link repair to associate annotations.')
@@ -529,6 +552,13 @@ export async function generalPDF(doc,tree,o,progress){
   progress(.76,'Checking the saved structure and text positions')
   const bytes=await save(doc),output=await load(bytes),after=inspectTree(output)
   verifyPreservedResources(output,prior)
+  if(fields){
+    const saved=checkFields(output), controls=after.nodes.filter(n=>n.role==='Form')
+    requireSafe(saved.snapshot===fields.snapshot && controls.length===r.widgets &&
+      controls.every(n=>list(get(n.d,'K')).length===1) &&
+      new Set([...saved.widgets.keys()].map(k=>after.ann.get(String(k)))).size===r.widgets,
+      'The exported fields or their associations changed. No copy was saved.')
+  }
   verifyIdentification(output,false)
   requireSafe(output.getPageCount()===pages.length && !Object.values(after.problems).some(Boolean),'The saved structure or page count failed verification.')
   let level=0
@@ -545,7 +575,7 @@ export async function generalPDF(doc,tree,o,progress){
   for(const [i,p] of output.getPages().entries()){
     const original=pages[i]
     requireSafe(p.getWidth()===original.getWidth()&&p.getHeight()===original.getHeight() &&
-      annotations(p).length===annotations(original).length&&annotations(p).every(l=>after.ann.get(String(l.ref))?.role==='Link'),
+      annotations(p).length===annotations(original).length&&annotations(p).every(l=>after.ann.get(String(l.ref))?.role===(name(get(l.dict,'Subtype'))==='Widget'?'Form':'Link')),
       'Page dimensions or link ownership changed unexpectedly.')
     if(tree.root){
       requireSafe(source(p)===source(original),'Page content changed during serialization.')
