@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { PDFDocument, PDFString } from 'pdf-lib'
 import { fixture } from './fixtures.js'
 import { processPDF, inspect } from '../src/core.js'
+import { scan } from '../src/check.js'
 import { load, inspectTree, key, annotations, name, save } from '../src/document.js'
 import { N, raw, get, list, readPage, decode, operators } from '../src/streams.js'
 import { layout } from '../src/layout.js'
@@ -237,7 +238,7 @@ test('preflight compares serialized copies and distinguishes a deliberately stri
   assert.equal(stripped.pac3Review, undefined)
 })
 
-import { inspectPacket, verifyIdentification, uaDecision, finishUa } from '../src/ua.js'
+import { inspectPacket, verifyIdentification, uaDecision, finishUa, approveIdentifier } from '../src/ua.js'
 
 const ns = 'http://www.aiim.org/pdfua/ns/id/'
 const rdf = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
@@ -533,4 +534,28 @@ test('a pre-tagged title followed by H2 or H3 never skips H2 on rebuild', async 
       assert.deepEqual([...chapterLevels(nodes,'Title',read).values()], ['H1','H2','H3'])
     }
   }
+})
+
+test('manual PDF/UA approval updates only the tagged export and keeps local issues visible',async()=>{
+  const {bytes,report}=await full(await fixture())
+  assert.equal(report.pdfUa1.identified,false)
+  const prior=bytes.slice(), hash=report.sha256
+  report.pac3Review={source:'user-entered',sha256:hash,failures:1}
+  const approved=await approveIdentifier(bytes,report,scan)
+  verifyIdentification(await load(approved.bytes),true)
+  verifyIdentification(await load(bytes),false)
+  assert.deepEqual(bytes,prior)
+  assert.ok(approved.report.pdfUa1.manualApproval)
+  assert.equal(approved.report.pdfUa1.manualApproval.priorSha256,hash)
+  assert.equal(approved.report.previousPac3Review.sha256,hash)
+  assert.equal(approved.report.pac3Review,undefined)
+  assert.equal(approved.report.pac3Executed,false)
+  assert.notEqual(approved.report.sha256,hash)
+  assert.equal(approved.report.preflight.checks.find(c=>c.id==='ua-id').status,'clear')
+  assert.deepEqual(approved.report.preflight.checks.filter(c=>c.id!=='ua-id').map(c=>[c.id,c.status,c.count]),
+    report.preflight.checks.filter(c=>c.id!=='ua-id').map(c=>[c.id,c.status,c.count]))
+  const stripped=await processPDF(bytes,{mode:'strip'})
+  await assert.rejects(approveIdentifier(stripped.bytes,stripped.report,scan),/remediated/)
+  await assert.rejects(approveIdentifier(stripped.bytes,report,scan),/untagged/)
+  await assert.rejects(approveIdentifier(approved.bytes,approved.report,scan),/unidentified/)
 })

@@ -1,9 +1,10 @@
 // Identify an eligible copy within the existing export transaction. The
 // verified, unidentified PDF stays available in memory until the second
 // read-back succeeds. This module never reports human or PAC conformance.
+import { PDFStream } from 'pdf-lib'
 import { SaxesParser } from 'saxes'
 import { N, get, bin, decode } from './streams.js'
-import { load, save, name } from './document.js'
+import { load, save, name, drop, sweep, inspectTree } from './document.js'
 
 const UA = 'http://www.aiim.org/pdfua/ns/id/'
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
@@ -68,12 +69,18 @@ export function verifyIdentification(doc, expected) {
       'Cannot confirm removal of the previous PDF/UA identifier.')
 }
 
-async function addIdentifier(bytes) {
-  const doc = await load(bytes), info = packet(doc)
+async function addIdentifier(bytes, allowNewPacket = false) {
+  const doc = await load(bytes)
+  let info = packet(doc)
+  if (!info && allowNewPacket) {
+    const xml='<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="'+RDF+'">'+
+      '<rdf:Description rdf:about=""/></rdf:RDF></x:xmpmeta>'
+    info={xml,...inspectPacket(xml)}
+  }
   if (!info?.empty || info.position < 0) throw Error('XMP does not have a single supported RDF container.')
   if (info.otherProfile) throw Error('Existing PDF/A identification needs a separate profile check.')
   const m = get(doc.catalog, 'Metadata')
-  if (name(get(m.dict, 'Type')) !== 'Metadata' || name(get(m.dict, 'Subtype')) !== 'XML')
+  if (m && (name(get(m.dict, 'Type')) !== 'Metadata' || name(get(m.dict, 'Subtype')) !== 'XML'))
     throw Error('Unsupported metadata stream.')
   const xml = info.xml.slice(0, info.position) + ID + info.xml.slice(info.position)
   const ctx = doc.context
@@ -168,4 +175,69 @@ export async function finishUa(bytes, report, verify, scan, progress) {
     report.pdfUa1 = withhold('The identifier could not be verified. ' + String(error.message).slice(0, 190))
     return bytes
   }
+}
+
+// Explicit reviewer approval is separate from automatic eligibility. Check the
+// actual PDF after serialization, including every reachable non-XMP object.
+function verifyMetadataOnly(before, after) {
+  const objects=doc=>{
+    drop(doc.catalog,'Metadata')
+    sweep(doc.context)
+    return new Map(doc.context.enumerateIndirectObjects().map(([ref,obj])=>[String(ref),obj]))
+  }
+  const a=objects(before), b=objects(after)
+  const equal=a.size===b.size && [...a].every(([ref,obj])=>{
+    const other=b.get(ref)
+    if(!other)return false
+    if(obj instanceof PDFStream){
+      if(!(other instanceof PDFStream)||String(obj.dict)!==String(other.dict))return false
+      const x=obj.getContents(), y=other.getContents()
+      return x.length===y.length && x.every((v,i)=>v===y[i])
+    }
+    return String(obj)===String(other)
+  })
+  if(!equal)throw Error('A non-metadata object changed. Your previous PDF is unchanged.')
+}
+export async function approveIdentifier(bytes, report, scan) {
+  if(!report || report.mode==='strip' || report.pdfUa1?.identified)
+    throw Error('Only a remediated, unidentified copy can be approved.')
+  const before=await load(bytes)
+  const tree=inspectTree(before)
+  if(!tree.root || !tree.nodes.length || get(get(before.catalog,'MarkInfo'),'Marked')?.asBoolean?.()!==true)
+    throw Error('An untagged PDF cannot receive PDF/UA identification.')
+  verifyIdentification(before,false)
+  const candidate=await addIdentifier(bytes,true), after=await load(candidate)
+  verifyIdentification(after,true)
+  verifyMetadataOnly(before,after)
+  const final=await scan(candidate)
+  if(final.checks.find(c=>c.id==='ua-id')?.status!=='clear')
+    throw Error('The PDF/UA-1 identifier did not pass read-back verification.')
+  const updated={...report,preflight:final,sha256:null}
+  const previous=report.pdfUa1
+  updated.pdfUa1={
+    ...result('included','PDF/UA-1 identification added by your explicit approval. The app has not certified compliance.'),
+    basis:'Manual user approval; metadata read-back verified',
+    manualApproval:{approvedAt:new Date().toISOString(),priorStatus:previous.status,priorReason:previous.reason,
+      priorSha256:report.sha256||null}
+  }
+  updated.warnings=(report.warnings||[]).filter(x=>!x.startsWith('PDF/UA-1 identifier withheld.'))
+  updated.manual=[...(report.manual||[]),'PDF/UA-1 identification was manually approved. Recheck this exact exported copy before distribution.']
+  if(report.pac3Review){
+    updated.previousPac3Review=report.pac3Review
+    delete updated.pac3Review
+  }
+  if(report.preflightBefore){
+    const old=new Map(report.preflightBefore.checks.map(c=>[c.id,c]))
+    updated.preflightChanges=final.checks.flatMap(c=>{
+      const prev=old.get(c.id)
+      return !prev||prev.status===c.status&&prev.count===c.count?[]:[{
+        id:c.id,group:c.group,before:{status:prev.status,count:prev.count},after:{status:c.status,count:c.count}
+      }]
+    })
+  }
+  try{
+    const hash=await globalThis.crypto.subtle.digest('SHA-256',candidate)
+    updated.sha256=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+  }catch{}
+  return {bytes:candidate,report:updated}
 }

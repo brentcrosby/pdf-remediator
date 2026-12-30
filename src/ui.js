@@ -2,7 +2,7 @@ import { titleParts, formatTitle, validDate } from './titles.js'
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { strToU8, zipSync } from 'fflate'
-import { inspect, processPDF } from './engine.js'
+import { inspect, processPDF, approvePDFUA } from './engine.js'
 
 GlobalWorkerOptions.workerSrc = pdfWorker
 const byId = id => document.getElementById(id)
@@ -410,7 +410,7 @@ function refresh() {
     'Keeps flagged characters for manual review in Results.'
   uaHint.hidden = mode() === 'strip'
   byId('totals-option').hidden = onlyGeneral || onlyGuided || uaHint.hidden
-  uaHint.textContent = onlyGeneral ? 'These exports need external validation before PDF/UA identification.' : onlyGuided ? 'Rebuilt files require external validation before PDF/UA identification.' : enabled === Object.keys(options).length ?
+  uaHint.textContent = onlyGeneral ? 'Review these exports, then approve PDF/UA-1 in Results.' : onlyGuided ? 'Review rebuilt files, then approve PDF/UA-1 in Results.' : enabled === Object.keys(options).length ?
     'PDF/UA-1 identification is automatic for eligible files.' :
     'PDF/UA-1 identification is off while any remediation option is disabled.'
   if (queue.some(e => e.inBatch && e.output?.report.mode !== 'strip' &&
@@ -881,6 +881,38 @@ function recoveryHint(entry) {
   return 'Compare the PDF with its source in Acrobat and review any unsupported content.'
 }
 
+async function approveUA(entry){
+  if(busy||reading||titleChanged(entry)||!entry.output)return
+  const {bytes,report}=entry.output
+  if(report.pdfUa1.identified||report.mode==='strip')return
+  const issues=report.preflight?.checks.filter(c=>c.id!=='ua-id'&&c.status==='issue').length
+  const caution=issues==null?'The local check is incomplete.':issues?issues+' other local issue(s) remain.':''
+  if(!window.confirm('Approve PDF/UA-1 identification for '+entry.file.name+'?\n\n'+
+    (caution?caution+'\n\n':'')+
+    'Confirm that you have reviewed this copy and accept responsibility for the PDF/UA-1 declaration. The app has not verified conformance in PAC 3 or Acrobat. Only metadata will be changed.'))return
+  busy=true
+  entry.uaApprovalError=''
+  notice()
+  refresh()
+  if(selected===entry)setTab('results')
+  byId('status').textContent='Adding and verifying PDF/UA-1 identification…'
+  try{
+    const approved=await approvePDFUA(bytes,report)
+    entry.output={...entry.output,...approved}
+    byId('status').textContent='PDF/UA-1 manually approved. Updated PDF ready to download.'
+  }catch(error){
+    entry.uaApprovalError=message(error)
+    byId('status').textContent='PDF/UA-1 approval failed. Previous copy retained.'
+  }finally{
+    busy=false
+    refresh()
+    if(selected===entry){
+      setTab('results')
+      byId('results-tab').focus()
+    }
+  }
+}
+
 function showResults(entry) {
   const results = byId('results')
   if (entry.error) {
@@ -901,7 +933,7 @@ function showResults(entry) {
   const json = el('button', 'Report (.json)', 'button')
   json.prepend(icon('download'))
   json.onclick = () => download(reportData(entry), reportName(pdfName(entry)), 'application/json')
-  pdf.disabled = json.disabled = Boolean(titleChanged(entry))
+  pdf.disabled = json.disabled = busy || Boolean(titleChanged(entry))
   if (report.options.customTitle) results.append(el('p','PDF title · ' + report.options.customTitle, 'verification'))
   actions.append(pdf, json)
   if (report.baselineVerified) results.append(el('p','Stripped copy verified. New tags were built from the reopened PDF.','verification'))
@@ -921,10 +953,18 @@ function showResults(entry) {
   const ua = el('div', '', 'ua-status')
   ua.id = 'ua-result'
   ua.dataset.status = status
-  const summary = identified ? 'PDF/UA-1 identifier included' :
+  const summary = identified ? (report.pdfUa1.manualApproval ? 'PDF/UA-1 manually approved' : 'PDF/UA-1 identifier included') :
     status === 'withheld' ? 'PDF/UA-1 identifier withheld' :
       status === 'stripped' ? 'Untagged copy' : 'PDF/UA-1 identification off'
   ua.append(el('strong', summary), el('p', reason))
+  if(!identified && report.mode!=='strip'){
+    const approve=el('button','Approve PDF/UA-1','button small')
+    approve.id='approve-ua'
+    approve.disabled=busy || reading || Boolean(titleChanged(entry))
+    approve.onclick=()=>approveUA(entry)
+    ua.append(approve)
+    if(entry.uaApprovalError)ua.append(el('p',entry.uaApprovalError,'alert'))
+  }
   const totals = report.preflight?.checks.find(c => c.id === 'totals' && c.status === 'review')
   if (totals) {
     const review = expandable('totals-review', 'Review printed totals (' + totals.count + ')')
@@ -1005,6 +1045,7 @@ byId('process').onclick = async () => {
   for (const entry of targets) {
     entry.error = ''
     entry.output = null
+    entry.uaApprovalError = ''
   }
   if (targets.includes(selected)) setTab('preview')
   refresh()
@@ -1046,6 +1087,7 @@ byId('process').onclick = async () => {
     (saved < targets.length ? ' See file details for errors.' : ' See Results for details.')
   if (!targets.includes(selected)) selectFile(targets[0])
   refresh()
+  if (!byId('results').hidden) setTab('results')
   if (!document.querySelector('dialog[open]')) {
     if (!byId('results').hidden) byId('results-tab').focus()
   }

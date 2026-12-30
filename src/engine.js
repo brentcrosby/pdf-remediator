@@ -24,3 +24,5 @@ function run(task, bytes, options, progress) {
 }
 export const inspect = (bytes) => run('inspect', bytes)
 export const processPDF = (bytes, options, progress) => run('processPDF', bytes, options, progress)
+
+export const approvePDFUA = (bytes, report) => run('approveIdentifier', bytes, {report})

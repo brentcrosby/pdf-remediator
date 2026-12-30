@@ -1,6 +1,6 @@
 {
   "name": "pdf-remediator",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Local, experimental browser remediation for supported financial report layouts.",
   "scripts": {
     "test": "node --test test/*.test.js",
