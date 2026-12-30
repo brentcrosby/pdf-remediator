@@ -24,4 +24,5 @@ for (const id of packages) {
 for (const id of ['LICENSE_JBIG2', 'LICENSE_PDFJS_JBIG2', 'LICENSE_OPENJPEG', 'LICENSE_PDFJS_OPENJPEG']) {
   chunks.push(id + '\n' + readFileSync('node_modules/pdfjs-dist/wasm/' + id, 'utf8'))
 }
+chunks.push('PDF.js standard font substitute (FoxitDingbats)\n' + readFileSync('node_modules/pdfjs-dist/standard_fonts/LICENSE_FOXIT', 'utf8'))
 writeFileSync('THIRD-PARTY.txt', chunks.join('\n\n').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, ''))

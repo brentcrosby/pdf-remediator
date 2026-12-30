@@ -32,7 +32,7 @@ export const inspect = bytes => inspectDocument(bytes, sourcePlan, (doc,tree)=>{
 // original bytes and the serialized copy rather than trusting the repair plan.
 async function auditCopies(input, output, report, progress, recheck) {
   const started = performance.now()
-  report.version = '0.13.0'
+  report.version = '0.14.0'
   report.sha256 = null
   report.pac3Executed = false
   for (const [field, bytes, description, fraction] of [
@@ -228,6 +228,7 @@ export async function processPDF(bytes, opts = {}, onProgress = () => {}) {
     tree = inspectTree(doc)
   if (mode === 'general' || mode === 'retag') {
     const result = await (mode==='retag'?stripAndRetag:generalPDF)(doc, tree, options, onProgress)
+    if(custom)verifyTitle(await load(result.bytes),custom)
     result.bytes = await auditCopies(bytes, result.bytes, result.report, onProgress)
     result.report.timeMs = Math.round(performance.now() - start)
     onProgress(1, 'General export ready for review')

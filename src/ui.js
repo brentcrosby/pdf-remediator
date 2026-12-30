@@ -308,7 +308,7 @@ function showTitleSettings() {
   byId('summary-choice').hidden = !!selected?.info?.plan || !active || !preferences.summaries || !titleInput.value.trim()
   const incomplete = selected?.parts && !formatTitle(selected.parts) && !titleInput.value.trim()
   byId('title-help').textContent = !active ? 'Enable Update metadata in Remediation options to set a title.' :
-    general ? 'Leave blank to keep the document title or use the selected heading when available.' :
+    general ? 'Enter the document title to show in the PDF viewer and set its description, keywords and table summaries. Leave blank to keep the existing title or use the selected heading.' :
     guided ? 'The visible title becomes the main heading. Editing this field changes the PDF metadata.' :
     incomplete ? 'Check the place, document type and date or enter a final title. A blank title uses the usual PDF settings.' :
       'Sets the description and keywords too. Editing a part rebuilds the title without changing how the file is processed.'
@@ -969,6 +969,8 @@ function showResults(entry) {
     labels.staleControls = 'Obsolete field references removed'
     labels.splitControls = 'Grouped field tags separated'
   }
+  if (report.wrappedForms) labels.wrappedForms = 'Standalone form tags placed in paragraphs'
+  if (report.fontsEmbedded) labels.fontsEmbedded = 'Missing checkbox fonts embedded'
   if (report.cidRegistriesReconciled) labels.cidRegistriesReconciled = 'Font registries matched'
   if (report.staleAttributesRemoved) labels.staleAttributesRemoved = 'Stale attributes removed'
   if (report.tagsWithAttributeRepairs) labels.tagsWithAttributeRepairs = 'Tags with attribute repairs'

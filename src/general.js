@@ -5,6 +5,7 @@ import { N, get, raw, list, readPage, operators, decode, bin } from './streams.j
 import { annotations, inspectTree, load, metadata, name, preflight, save, str, value } from './document.js'
 import { makeTree, oldSummary, writeStructure } from './structure.js'
 import { marker, reconcile, verifyAssociations } from './associations.js'
+import { embedCheckboxFonts } from './font-repair.js'
 import { repairForms, checkFields } from './forms.js'
 import { preservedResources, verifyPreservedResources } from './features.js'
 import { verifyIdentification } from './ua.js'
@@ -661,6 +662,7 @@ export async function generalPDF(doc,tree,o,progress){
   const finalTitle=o.customTitle||doc.getTitle()?.trim()||title
   if(o.metadata&&!get(doc.catalog,'Lang'))r.manual.push('English (US) was assumed. Verify the language.')
   if(o.metadata&&!finalTitle)r.warnings.push('No reliable metadata title. Enter one in the title field.')
+  if(fields)r.fontsEmbedded=embedCheckboxFonts(doc)
   metadata(doc,o.metadata?finalTitle:null,o.customTitle)
   if(!tree.root && !o.order)r.manual.push('A new tag tree uses top-to-bottom reading order. Check it against the original.')
   if(!tree.root && !o.decorative)r.manual.push('Decorative marking was disabled. Check for untagged paths.')

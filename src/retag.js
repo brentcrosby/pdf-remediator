@@ -2,12 +2,13 @@
 // reading order, content IDs and annotation owners never enter the layout plan.
 import { PDFDict, PDFRef } from 'pdf-lib'
 import { get, raw, list, readPage, N } from './streams.js'
-import { annotations, drop, inspectTree, load, metadata, name, preflight, save, stripTags, str, sweep } from './document.js'
+import { annotations, drop, inspectTree, load, metadata, verifyTitle, name, preflight, save, stripTags, str, sweep } from './document.js'
 import { checkFields, cleanFontHints } from './forms.js'
 import { preservedResources, verifyPreservedResources } from './features.js'
 import { verifyIdentification } from './ua.js'
 import { verifyAssociations } from './associations.js'
 import { writeStructure } from './structure.js'
+import { embedCheckboxFonts } from './font-repair.js'
 import { generalPDF } from './general.js'
 
 const check=(ok,reason)=>{if(!ok)throw Error(reason)}
@@ -250,7 +251,20 @@ function layout(doc,parsed,o,r){
     }
   }
   r.newForms=r.widgets
-  return plan
+  r.wrappedForms=0
+  // A standalone widget belongs to a paragraph, including one in a cell
+  // or list body. Widgets already inline in paragraphs keep their owner.
+  function wrap(nodes,parent){
+    return nodes.map(n=>{
+      if(n.role==='Form' && parent!=='P'){
+        r.wrappedForms++
+        return tag('P',[n])
+      }
+      if(n.role && n.kids)n.kids=wrap(n.kids,n.role)
+      return n
+    })
+  }
+  return wrap(plan,'Document')
 }
 
 function verifyPage(original,output,parsed,i){
@@ -307,12 +321,14 @@ export async function stripAndRetag(doc,tree,o,progress){
   const parsed=clean.getPages().map((p,i)=>readPage(p,i))
   const plan=layout(clean,parsed,o,r)
   cleanFontHints(clean.context)
+  r.fontsEmbedded=embedCheckboxFonts(clean)
   progress(.62,'Writing a fresh tag tree and annotation index')
   const title=writeStructure(clean,parsed,plan,inspectTree(clean),{...o,order:true,links:true},r)
   metadata(clean,o.metadata?o.customTitle||clean.getTitle()||title:null,o.customTitle)
   progress(.76,'Verifying new tags, visible content and fillable controls')
   const bytes=await save(clean), output=await load(bytes), after=inspectTree(output)
   verifyIdentification(output,false)
+  if(o.customTitle)verifyTitle(output,o.customTitle)
   verifyPreservedResources(output,resources)
   verifyAssociations(output,after)
   check(!Object.values(after.problems).some(Boolean) && output.getPageCount()===pages.length &&

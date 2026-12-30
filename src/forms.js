@@ -199,6 +199,18 @@ export function repairForms(doc,tree,fields,r,o){
   repairLists(ctx,normalized)
   if(o.tables)contactLayout(ctx,normalized,r)
   if(o.links)associateLinks(doc,normalized)
+  const wrapped=inspectTree(doc)
+  r.wrappedForms=0
+  for(const n of wrapped.nodes){
+    if(n.role!=='Form'||n.parent&&!['Document','Part','Sect','Div'].includes(n.parent.role))continue
+    const holder=n.parent?.d||wrapped.root,parent=n.parent?.ref||ctx.getObjectRef(wrapped.root)
+    const slots=kids(holder)
+    if(!n.ref||!slots.includes(n.ref))continue
+    const ref=ctx.register(ctx.obj({Type:'StructElem',S:'P',P:parent,K:[n.ref]}))
+    n.d.set(N('P'),ref)
+    holder.set(N('K'),ctx.obj(slots.map(k=>k===n.ref?ref:k)))
+    r.wrappedForms++
+  }
   const updated=inspectTree(doc)
   if(get(tree.root,'IDTree') && tree.nodes.some(n=>changes.get(n.ref)?.length===0 && raw(n.d,'ID'))){
     const ids=updated.nodes.filter(n=>raw(n.d,'ID')).map(n=>[name(get(n.d,'ID')),n.ref])

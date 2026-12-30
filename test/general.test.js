@@ -377,6 +377,7 @@ test('strip and retag builds from a verified baseline and ignores stale structur
   assert.equal(result.report.widgets,2)
   assert.equal(result.report.h1,1)
   assert.equal(after.nodes.filter(n=>n.role==='Form').length,2)
+  assert.ok(after.nodes.filter(n=>n.role==='Form').every(n=>n.parent.role==='P'))
   assert.ok(Object.values(after.problems).every(x=>!x))
   const again=await processPDF(result.baseline,{mode:'retag',titleKey:key})
   assert.deepEqual(inspectTree(await load(again.bytes)).nodes.map(n=>[n.role,n.ids]),after.nodes.map(n=>[n.role,n.ids]))
@@ -394,4 +395,35 @@ test('a clean rebuild handles a regular text table and leaves signed or scripted
   await assert.rejects(processPDF(await fillable(d=>d.set(N('FT'),N('Sig'))),{mode:'retag'}),/signature/)
   const scripted=await fillable(d=>get(get(d,'AA'),'F').set(N('JS'),PDFString.of('extra();')))
   await assert.rejects(processPDF(scripted,{mode:'retag'}),/unsupported PDF action/)
+})
+
+test('fresh form export embeds an implicit checkbox font and displays the entered title',async()=>{
+  const d=await load(await fillable((widget,ctx)=>{
+    widget.set(N('FT'),N('Btn'))
+    drop(widget,'AA')
+    widget.set(N('V'),N('Yes'))
+    widget.set(N('AS'),N('Yes'))
+    const f=ctx.register(ctx.obj({Type:'Font',Subtype:'Type1',BaseFont:'ZapfDingbats'}))
+    const ap=ctx.register(ctx.flateStream(new TextEncoder().encode('BT /ZaDb 10 Tf (4) Tj ET'),{
+      Type:'XObject',Subtype:'Form',BBox:[0,0,100,20],Resources:{Font:{ZaDb:f}}
+    }))
+    widget.set(N('AP'),ctx.obj({N:{Yes:ap,Off:ap}}))
+  }))
+  const title='A custom document title'
+  const {bytes,report}=await processPDF(await save(d),{mode:'retag',customTitle:title})
+  const output=await load(bytes)
+  assert.equal(report.fontsEmbedded,1)
+  assert.ok(report.wrappedForms>0)
+  assert.equal(output.getTitle(),title)
+  assert.equal(output.getSubject(),title)
+  assert.equal(output.getKeywords(),title)
+  assert.equal(get(get(output.catalog,'ViewerPreferences'),'DisplayDocTitle').asBoolean(),true)
+  const tree=inspectTree(output)
+  assert.ok(tree.nodes.filter(n=>n.role==='Table').every(n=>oldSummary(output.context,n.d)===title))
+  const w=annotations(output.getPage(0))[0].dict
+  const ap=get(get(get(w,'AP'),'N'),'Yes')
+  const font=get(get(get(ap.dict,'Resources'),'Font'),'ZaDb')
+  assert.ok(get(get(font,'FontDescriptor'),'FontFile3'))
+  assert.match(decode(get(font,'ToUnicode')),/<34> <2714>/)
+  assert.equal(decode(ap),'BT /ZaDb 10 Tf (4) Tj ET')
 })

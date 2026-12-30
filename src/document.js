@@ -249,6 +249,8 @@ function titlePacket(xml, title, verify = false) {
 }
 
 export function verifyTitle(doc, title) {
+  if (get(get(doc.catalog,'ViewerPreferences'),'DisplayDocTitle')?.asBoolean?.()!==true)
+    throw Error('Document title display setting was not saved.')
   if ([doc.getTitle(),doc.getSubject(),doc.getKeywords()].some(value => value !== title))
     throw Error('Document properties changed during export.')
   const xml = new TextDecoder('utf-8',{fatal:true}).decode(bin(decode(get(doc.catalog,'Metadata'))))
