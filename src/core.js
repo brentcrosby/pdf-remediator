@@ -28,7 +28,7 @@ export const inspect = bytes => inspectDocument(bytes, sourcePlan, generalInfo)
 // original bytes and the serialized copy rather than trusting the repair plan.
 async function auditCopies(input, output, report, progress, recheck) {
   const started = performance.now()
-  report.version = '0.11.0'
+  report.version = '0.12.0'
   report.sha256 = null
   report.pac3Executed = false
   for (const [field, bytes, description, fraction] of [

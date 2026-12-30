@@ -939,6 +939,12 @@ function showResults(entry) {
     labels.tables = report.existingTags ? 'Existing tables reviewed' : 'Tables created'
     labels.figures = 'Figures retained'
     if (report.existingTags && !report.emptyCells) delete labels.emptyCells
+    if (report.recoveryPages) {
+      labels.reconnected = 'Content associations restored'
+      labels.renumbered = 'Repeated content IDs reassigned'
+      labels.staleMCIDs = 'Stale content references removed'
+      labels.artifactIDs = 'Structural IDs removed from artifacts'
+    }
     if (report.pathArtifacts) labels.pathArtifacts = "Drawing paths artifacted"
   }
   if (report.mode === 'repair') {

@@ -165,7 +165,7 @@ export function inspectTree(doc) {
     walk(raw(d, 'K'), entry, here, depth + 1)
   }
   walk(raw(root, 'K'))
-  return { root, nodes, byMC, ann, problems }
+  return { root, nodes, byMC, ann, problems, reverse }
 }
 export async function inspect(bytes, sourcePlan, generalInfo) {
   const doc = await load(bytes)

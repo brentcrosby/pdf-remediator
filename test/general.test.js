@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {PDFDocument, PDFString, StandardFonts} from 'pdf-lib'
 import {inspect,processPDF} from '../src/core.js'
 import {annotations,load,inspectTree,name,save,drop} from '../src/document.js'
-import {N,get,readPage} from '../src/streams.js'
+import {N,get,readPage,bin,decode,list} from '../src/streams.js'
 import {oldSummary} from '../src/structure.js'
 
 async function sample({plain=false,ambiguous=false,link=true}={}){
@@ -263,4 +263,93 @@ test('multiple widgets sharing one inherited field remain distinct, even without
   assert.equal(new Set(controls.map(w=>after.ann.get(String(w.ref)).ref)).size,2)
   for(const {dict} of controls)assert.equal(name(get(get(dict,'Parent'),'V')),'17.56')
   assert.ok(Object.values(after.problems).every(v=>!v))
+})
+
+const streamText=p=>list(get(p.node,'Contents')).map(k=>decode(p.doc.context.lookup(k))).join('\n')
+function content(p,code){
+  const ctx=p.doc.context
+  p.node.set(N('Contents'),ctx.register(ctx.flateStream(bin(code))))
+}
+
+test('orphaned page text uses the original reverse entry, even for an unlinked table cell',async()=>{
+  const doc=await load(await fillable()), before=inspectTree(doc)
+  const cell=before.nodes.find(n=>n.role==='TD'&&n.ids.length)
+  const key=cell.ids[0]
+  const code=streamText(doc.getPage(0))
+  drop(cell.d,'K')
+  const {bytes,report}=await run(await save(doc))
+  const saved=await load(bytes),after=inspectTree(saved)
+  assert.equal(report.reconnected,1)
+  assert.equal(report.widgets,2)
+  assert.equal(String(after.byMC.get(key).ref),String(cell.ref))
+  assert.equal(streamText(saved.getPage(0)),code)
+  assert.ok(Object.values(after.problems).every(v=>!v))
+})
+
+test('duplicate identifiers and stale claims on a fillable page preserve visible text and unique references',async()=>{
+  const doc=await load(await fillable()), first=doc.getPage(0)
+  const before=inspectTree(doc)
+  const id=before.nodes.find(n=>n.role==='TD'&&n.ids.length).ids[0].split(':')[1]
+  const page=streamText(first)
+  const altered=page.replace(new RegExp('/MCID\\s*'+id+'\\b'),'/MCID 912')
+  assert.notEqual(page,altered)
+  content(first,altered+'\n/Span << /MCID 912 /ActualText (Alternate) >> BDC q Q EMC\n')
+  const {bytes,report}=await run(await save(doc))
+  const saved=await load(bytes),tree=inspectTree(saved)
+  assert.equal(report.widgets,2)
+  assert.equal(report.renumbered,1)
+  assert.equal(report.staleMCIDs,1)
+  assert.equal(report.reconnected,2)
+  assert.deepEqual(report.recoveryPages,[1])
+  assert.equal(tree.byMC.size,before.byMC.size+1)
+  const src=streamText(saved.getPage(0))
+  assert.equal(src.replace(/\/MCID\s*\d+/g,'ID'),streamText(first).replace(/\/MCID\s*\d+/g,'ID'))
+  assert.ok(Object.values(tree.problems).every(v=>!v))
+  const again=await run(bytes)
+  assert.equal(again.report.recoveryPages,undefined)
+})
+
+test('copy-on-write named properties, path artifacts and explicit artifacts keep their semantics',async()=>{
+  const doc=await load(await fillable()), p=doc.getPage(0),ctx=doc.context
+  const properties=ctx.obj({Repeated:{MCID:701,Lang:PDFString.of('en-GB')}})
+  p.node.Resources().set(N('Properties'),properties)
+  content(p,streamText(p)+'\n/Span /Repeated BDC q Q EMC /Span /Repeated BDC q Q EMC\n'+
+    '/Artifact << /MCID 703 /Type /Layout >> BDC 10 5 m 10 20 l S EMC\n'+
+    '/Path << /MCID 704 >> BDC 1 2 m 10 10 l S EMC\n')
+  const {bytes,report}=await run(await save(doc))
+  const saved=await load(bytes),page=saved.getPage(0),tree=inspectTree(saved)
+  assert.equal(report.renumbered,1)
+  assert.equal(report.artifactIDs,1)
+  assert.equal(report.pathArtifacts,1)
+  assert.equal(tree.byMC.has('0:703'),false)
+  assert.equal(tree.byMC.has('0:704'),false)
+  const props=get(page.node.Resources(),'Properties')
+  for(const k of ['Repeated','Recovered0'])assert.equal(name(get(get(props,k),'Lang')),'en-GB')
+  assert.notEqual(String(get(get(props,'Repeated'),'MCID')),String(get(get(props,'Recovered0'),'MCID')))
+})
+
+test('an explicit first-page H1 marker restores a lost title role without inventing text',async()=>{
+  const doc=await load(await fillable())
+  for(const n of inspectTree(doc).nodes)if(/^H/.test(n.role))n.d.set(N('S'),N('Div'))
+  const p=doc.getPage(0), title=inspectTree(doc).nodes.find(n=>n.role==='Div'&&n.ids[0]?.startsWith('0:'))
+  const id=title.ids[0].split(':')[1]
+  const code=streamText(p).replace(new RegExp('/\\w+(?=\\s*<<\\s*/MCID\\s*'+id+'\\b)'),'/H1')
+  content(p,'/TouchUp_TextEdit MP\n'+code)
+  content(doc.getPage(1),"/TouchUp_TextEdit MP\n"+streamText(doc.getPage(1)))
+  const {bytes,report}=await run(await save(doc))
+  assert.equal(report.h1,1)
+  assert.equal(report.restoredTitle,true)
+  assert.equal(inspectTree(await load(bytes)).byMC.get('0:'+id).role,'H1')
+})
+
+test('the unique page title survives a stale pointer and a changed stream identifier',async()=>{
+  const doc=await load(await fillable()), p=doc.getPage(0)
+  const h=inspectTree(doc).nodes.find(n=>n.role==='H1')
+  const id=h.ids[0].split(':')[1]
+  content(p,streamText(p).replace(new RegExp('/\\w+\\s*<<\\s*/MCID\\s*'+id+'\\b'),'/H1 << /MCID 999'))
+  const {bytes,report}=await run(await save(doc))
+  const tree=inspectTree(await load(bytes))
+  assert.equal(report.h1,1)
+  assert.equal(tree.byMC.get('0:999').role,'H1')
+  assert.equal(String(tree.byMC.get('0:999').ref),String(h.ref))
 })

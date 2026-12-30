@@ -4,6 +4,7 @@ import { PDFDict, PDFRef } from 'pdf-lib'
 import { N, get, raw, list, readPage, operators, decode, bin } from './streams.js'
 import { annotations, inspectTree, load, metadata, name, preflight, save, str, value } from './document.js'
 import { makeTree, oldSummary, writeStructure } from './structure.js'
+import { marker, reconcile, verifyAssociations } from './associations.js'
 import { repairForms, checkFields } from './forms.js'
 import { preservedResources, verifyPreservedResources } from './features.js'
 import { verifyIdentification } from './ua.js'
@@ -493,11 +494,11 @@ function existing(doc,tree,a,o,r){
     for(const {args,op,start,end} of operators(code)){
       if(op!=='BDC')continue
       const props=args[1]?.items
-      const at=props?.findIndex(t=>t.raw==='/MCID')
-      const id=at>=0?Number(props[at+1].raw):!props?value(get(get(p.node.Resources(),'Properties'),args[1]?.raw.slice(1)),'MCID'):null
+      const id=marker(p,args,i)?.id
       if(id==null)continue
       const key=i+':'+id
-      requireSafe(!used.has(key)&&tree.byMC.has(key),'Page '+(i+1)+' contains orphaned or duplicated marked content.')
+      requireSafe(!used.has(key),'Page '+(i+1)+' still contains a repeated content ID after repair.')
+      requireSafe(tree.byMC.has(key),'Page '+(i+1)+' lost a content owner during structure repair.')
       used.add(key)
       if(removed.has(key)){
         const kind=removed.get(key)
@@ -561,10 +562,10 @@ function existing(doc,tree,a,o,r){
   tree.root.set(N('ParentTree'),makeTree(ctx,[...nums,...entries]))
   tree.root.set(N('ParentTreeNextKey'),ctx.obj(next))
   doc.catalog.set(N('MarkInfo'),ctx.obj({Marked:true}))
-  r.retainedMCIDs=used.size-removed.size
-  r.reusedTags=Math.max(0,Math.min(r.existingTags,tree.nodes.length-removed.size-(r.newForms||0)-(r.splitControls||0)))
+  r.retainedMCIDs=Math.max(0,used.size-removed.size-(r.renumbered||0))
+  r.reusedTags=Math.max(0,Math.min(r.existingTags,tree.nodes.length-removed.size-(r.newForms||0)-(r.splitControls||0)-(r.inferredOwners||0)))
   if(r.pathArtifacts)r.manual.push("Verify that the newly artifacted paths are decorative, especially charts or outlined symbols.")
-  r.manual.push('Existing reading order was retained. Review missing text, untagged drawings, recurring headers and table structure.')
+  if(!r.recoveryPages)r.manual.push('Existing reading order was retained. Review missing text, untagged drawings, recurring headers and table structure.')
   if(a.unread.length)r.warnings.push('Text positions could not be inspected on pages '+a.unread.join(', ')+'. Verify those pages manually.')
   return o.titleKey ? a.texts.get(tree.nodes[Number(o.titleKey)]) : ''
 }
@@ -583,7 +584,7 @@ export async function generalPDF(doc,tree,o,progress){
       'Review non-link annotations in Acrobat before general processing.')
   }
   progress(.12,'Checking title, structure and page content')
-  const a=analyze(doc,tree)
+  let a=analyze(doc,tree)
   const explicit=!!o.titleKey
   const matched=!a.suggested && titleMatch(a.choices,o.customTitle)
   o.titleKey=o.titleKey||matched||a.suggested
@@ -604,17 +605,49 @@ export async function generalPDF(doc,tree,o,progress){
   if(r.headingReview)r.warnings.push(r.headingReview)
   progress(.4,tree.root?'Repairing the existing tree':'Building tags from text positions')
   let title
-  if(fields){
-    const chosen=tree.nodes[Number(o.titleKey)]?.ref
+  if(tree.root){
+    const chosen=o.titleKey && tree.nodes[Number(o.titleKey)]?.ref
     const texts=new Map(tree.nodes.map(n=>[n.ref,a.texts.get(n)]))
-    tree=repairForms(doc,tree,fields,r,o)
-    if(prior.attachments)r.manual.push("An attached file was preserved. Review its accessibility separately.")
-    prior=preservedResources(doc)
-    a.texts=new Map(tree.nodes.map(n=>[n,texts.get(n.ref)]))
-    if(o.titleKey){
+    const alts=new Map(tree.nodes.filter(n=>n.role==='Figure').map((n,i)=>[n.ref,o.alts[i]]))
+    tree=reconcile(doc,tree,r,o)
+    if(fields){
+      tree=repairForms(doc,tree,fields,r,o)
+      if(prior.attachments)r.manual.push("An attached file was preserved. Review its accessibility separately.")
+      prior=preservedResources(doc)
+    }
+    if(r.recoveryPages){
+      a=analyze(doc,tree)
+      o.alts=tree.nodes.filter(n=>n.role==='Figure').map(n=>alts.get(n.ref)??'')
+      if(o.artifact && tree.nodes.some(n=>n.role==='Figure'&&!alts.has(n.ref))){
+        o.artifact=false
+        r.warnings.push('Recovered graphics were kept for alternative text review. Check all figures.')
+      }
+    }else if(fields)a.texts=new Map(tree.nodes.map(n=>[n,texts.get(n.ref)]))
+    if(chosen){
       const selected=tree.nodes.find(n=>n.ref===chosen)
-      requireSafe(selected,'The selected title is missing from the live form.')
-      o.titleKey=String(selected.index)
+      requireSafe(selected,'The selected title is missing from the live document.')
+      if(r.staleMCIDs && !selected.kids.length && !selected.ids.length && !raw(selected.d,'ActualText')){
+        o.titleKey=''
+        r.draft=true
+        r.headingReview='The original title had no remaining page content. Restore the heading in Acrobat.'
+        r.warnings.push(r.headingReview)
+        for(const n of tree.nodes)if(heading(n.role)){
+          if(!n.ids.length && !n.kids.length)n.d.set(N('S'),N('P'))
+          else if(!o.titleKey)o.titleKey=String(n.index)
+        }
+        if(o.titleKey){
+          r.draft=false
+          r.warnings.pop()
+          r.headingReview='The original title lost its content. Review the first remaining heading used as H1.'
+          r.warnings.push(r.headingReview)
+        }
+      }else o.titleKey=String(selected.index)
+    }else if(r.restoredTitle){
+      o.titleKey=String(tree.nodes.find(n=>n.role==='H1').index)
+      r.draft=false
+      r.warnings=r.warnings.filter(w=>w!==r.headingReview)
+      r.headingReview='Check the H1 recovered from a marked title on the first page.'
+      r.warnings.push(r.headingReview)
     }
   }
   if(tree.root)title=existing(doc,tree,a,o,r)
@@ -641,6 +674,7 @@ export async function generalPDF(doc,tree,o,progress){
       new Set([...saved.widgets.keys()].map(k=>after.ann.get(String(k)))).size===r.widgets,
       'The exported fields or their associations changed. No copy was saved.')
   }
+  if(tree.root)verifyAssociations(output,after)
   verifyIdentification(output,false)
   requireSafe(output.getPageCount()===pages.length && !Object.values(after.problems).some(Boolean),'The saved structure or page count failed verification.')
   let level=0
