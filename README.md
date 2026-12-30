@@ -20,7 +20,7 @@ You can also select individual PDFs. Inspect the original pages and the detected
 
 ### General processing
 
-Leave **Auto** selected for mixed folders. **General** processes only unfamiliar files. Select a file to confirm the **Main heading (H1)** from its original text. Use **Review figures** to supply descriptions. Mark all figures decorative only when none conveys information. A separate title field controls metadata. A missing choice blocks that file while others can continue.
+Leave **Auto** selected for mixed folders. **General** processes only unfamiliar files. Select a file to confirm the **Main heading (H1)** from its original text. Use **Review figures** to supply descriptions. Mark all figures decorative only when none conveys information. A separate title field controls metadata. A missing title no longer blocks processing. Check any inferred heading in Results. When the app cannot find suitable text, it exports a draft with the other repairs. The queue flags drafts and the ZIP includes them. Finish the H1 before distribution. Figures still require descriptions or an explicit decision to mark them decorative.
 
 General preserves the reading order in a tagged file. On untagged pages it infers top-to-bottom order and uses typography, location and alignment. Review headings, list boundaries, table associations, figure meaning, recurring margins and links. Scans need OCR. Complex columns, uncertain drawings, forms, unsupported encodings and unresolved link targets can require Acrobat first. General skips automatic glyph removal and PDF/UA identification. Check local issues and run your independent validators before distribution.
 

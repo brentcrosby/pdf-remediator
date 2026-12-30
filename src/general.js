@@ -75,10 +75,35 @@ function lines(page){
   }
   return rows
 }
+// Only nominate visible text or an existing semantic heading. A metadata
+// title can identify matching text but must never create a hidden heading.
+function titleMatch(choices,title){
+  const norm=s=>compact(s||'').normalize('NFKC').toLowerCase()
+  const wanted=norm(title)
+  return wanted && choices.find(c=>norm(c.text)===wanted)?.key
+}
+function chooseHeading(choices,meta){
+  const h1=choices.find(c=>c.role==='H1')||choices.find(c=>c.role==='Title')
+  if(h1)return {suggested:h1.key}
+  const match=titleMatch(choices,meta)
+  if(match)return {suggested:match}
+  const first=choices.find(c=>c.page!=null)?.page
+  const top=choices.filter(c=>c.page===first && c.text && c.text.length<=180 &&
+    /\p{L}/u.test(c.text) && !/^(?:page\s+\d|https?:|www\.|\d+[.)]\s|[•▪‣])/i.test(c.text) &&
+    !/[.!?]$/.test(c.text) && c.y<.85 && !c.repeat).slice(0,10)
+  const body=top.filter(c=>c.y>=.07 || c.size>=14)
+  const best=(body.length?body:top).sort((a,b)=>b.size-a.size||Number(b.bold)-Number(a.bold))[0]
+  if(best && (best.size>=14||best.bold))return {suggested:best.key}
+  const existing=choices.find(c=>heading(c.role))
+  if(existing)return {suggested:existing.key,review:true}
+  if(best && best.y<.55 && best.text.length<=100 && best.text.split(/\s+/).length<=12)
+    return {suggested:best.key,review:true}
+  return {suggested:'',review:true}
+}
+
 function analyze(doc,tree){
   const pages=doc.getPages(), ctx=doc.context, tagged=!!tree.root
   const figs=[], choices=[], runs=new Map(), parsed=[], rows=[], unread=[]
-  let suggested
   for(const [i,p] of pages.entries()){
     try{
       const page=readPage(p,i)
@@ -117,9 +142,12 @@ function analyze(doc,tree){
   }
   const texts=new Map()
   if(tagged){
+    const starts=new Map()
     for(const n of [...tree.nodes].reverse()){
-      const own=words(n.ids.flatMap(k=>runs.get(k)||[]))
-      texts.set(n,compact([own,...n.kids.map(k=>texts.get(k))].join(' ')).slice(0,300))
+      const own=n.ids.flatMap(k=>runs.get(k)||[])
+      const start=own[0]||n.kids.map(k=>starts.get(k)).find(Boolean)
+      if(start)starts.set(n,start)
+      texts.set(n,compact([words(own),...n.kids.map(k=>texts.get(k))].join(' ')).slice(0,300))
     }
     for(const n of tree.nodes){
       const text=texts.get(n)
@@ -130,45 +158,53 @@ function analyze(doc,tree){
         figs.push({page:Number.isInteger(page)?page:null,box:box.length===4 && box.every(Number.isFinite)?box:paint?imageBox(paint):null,
           alt:name(get(n.d,'Alt'))||name(get(n.d,'ActualText'))||''})
       }
-      if(!heading(n.role)&&!['P','Title'].includes(n.role))continue
-      if(!['Document','Sect','Part','Div','Art',undefined].includes(n.parent?.role))continue
-      if(!n.ids.length&&!n.kids.length)continue
-      if((choices.length>=50 && n.role==='P') || (n.role==='P' && (!text||text.length>160)))continue
-      const key=String(n.index)
-      choices.push({key,label:n.role+' · '+(text||'Tag '+(n.index+1))})
-      if(suggested==null && (heading(n.role)||n.role==='Title'||text && text===doc.getTitle()))suggested=key
-    }
-    const first=choices[0]
-    if(first){
-      const n=tree.nodes[+first.key], r=runs.get(n.ids[0])?.[0]
-      if(n.role==='P' && r && (r.height>=16||r.bold && r.height>=13))suggested=first.key
+      const semantic=heading(n.role)||n.role==='Title'
+      if(!semantic && (!['P','Span','NonStruct','Div'].includes(n.role) ||
+          !['Document','Sect','Part','Div','Art','NonStruct',undefined].includes(n.parent?.role) ||
+          n.kids.some(k=>!['Span','NonStruct','Link','Em','Strong'].includes(k.role))))continue
+      if(!semantic&&!n.ids.length&&!n.kids.length)continue
+      if(!semantic && (choices.length>=80 || (!text && !unread.length)))continue
+      const t=starts.get(n)
+      if(!semantic && (t?.artifact||t?.invisible))continue
+      choices.push({key:String(n.index),role:n.role,text,page:t?.page,
+        y:t?t.y/parsed[t.page].height:1,size:t?.height||0,bold:!!t?.bold,
+        label:n.role+' · '+(text||'Tag '+(n.index+1)+' (text unavailable)')})
     }
   }else{
     const i=rows.findIndex(group=>group.some(r=>r.text))
     requireSafe(i>=0,'No readable text. Run OCR and check the text layer before tagging.')
-    for(const [j,row] of rows[i].entries()){
-      if(row.bullet||!row.text||row.text.length>180||row.cells.length>1||row.runs.some(t=>t.artifact))continue
-      row.key=i+':'+j
-      choices.push({key:row.key,label:row.text})
-      if(choices.length===32)break
+    // Scan past empty covers or a cover containing only list/table content.
+    for(let page=i;page<rows.length && choices.length<80;page++){
+      for(const [j,row] of rows[page].entries()){
+        if(row.bullet||!row.text||row.cells.length>1||row.runs.some(t=>t.artifact)||
+            /^(?:[•▪‣]|\d+[.)])\s+/.test(row.text))continue
+        row.key=page+':'+j
+        choices.push({key:row.key,label:row.text.slice(0,300),text:row.text,page,
+          y:row.y/parsed[page].height,size:row.size,bold:row.bold})
+        if(choices.length===80)break
+      }
     }
-    const top=rows[i].filter(r=>r.key && r.y<=parsed[i].height*.55).slice(0,10)
-    const best=top.sort((a,b)=>b.size-a.size||Number(b.bold)-Number(a.bold))[0]
-    if(best && (best.size>=14||best.bold||best.text===doc.getTitle()))suggested=best.key
   }
-  requireSafe(choices.length,'No suitable title text was found. Tag the document title in Acrobat.')
-  return {choices,suggested,figs,parsed,rows,texts,unread,runs}
+  const margins=new Map()
+  for(const c of choices){
+    if(c.y>=.09&&c.y<=.91)continue
+    const key=Math.round(c.y*60)+':'+c.text
+    const first=margins.get(key)
+    if(!first)margins.set(key,c)
+    else if(first.page!==c.page)first.repeat=c.repeat=true
+  }
+  const choice=chooseHeading(choices,doc.getTitle())
+  return {choices,...choice,figs,parsed,rows,texts,unread,runs}
 }
 
 export function generalInfo(doc,tree){
   try{
-    const {figs,choices,suggested}=analyze(doc,tree)
-    return {figs,choices,suggested,title:doc.getTitle()?.trim()||''}
+    const {figs,choices,suggested,review}=analyze(doc,tree)
+    return {figs,choices:choices.map(({key,label})=>({key,label})),suggested,review,title:doc.getTitle()?.trim()||''}
   }catch(e){return {problem:e.message}}
 }
 
-// Match a header and at least two independent rows by column starts. A
-// missing interior value creates a real empty cell, never a numeric zero.
+// Require a styled header and at least two independently aligned data rows.
 function grid(rows,start){
   const h=rows[start],cols=h.cells
   if(cols.length<2||cols.length>16||!h.bold||cols.some(c=>!words(c)))return
@@ -196,7 +232,7 @@ function newPlan(a,options,report){
   for(const [i,rows] of a.rows.entries()){
     const page=a.parsed[i]
     for(const row of rows){
-      row.title=row.key===options.titleKey
+      row.title=!!options.titleKey && row.key===options.titleKey
       if(!row.title && row.text)sizes.push(row.size)
       const edge=row.y<page.height*.09?'Header':row.y>page.height*.91?'Footer':''
       if(row.runs.every(r=>r.artifact))row.art='Layout'
@@ -314,7 +350,7 @@ function existing(doc,tree,a,o,r){
     n.d.set(N('P'),n.parent?.ref||rootRef)
     // Do not detach tagged running text with inline children, navigation
     // targets, replacement text, or a meaningful relationship to a table.
-    if(n.role==='P' && n.index!==Number(o.titleKey) && n.ids.length===1 &&
+    if(n.role==='P' && String(n.index)!==o.titleKey && n.ids.length===1 &&
        !n.kids.length && ['Sect','Document','Part','Div'].includes(n.parent?.role) &&
        !['ID','Ref','ActualText','Alt'].some(k=>raw(n.d,k)) && list(get(n.d,'K')).length===1){
       const key=n.ids[0],runs=a.runs.get(key),i=Number(key.split(':')[0])
@@ -355,8 +391,8 @@ function existing(doc,tree,a,o,r){
         r.retypedTags++
       }
     }
-    const title=n.index===Number(o.titleKey)
-    if(title || heading(n.role)||n.role==='Title'){
+    const title=String(n.index)===o.titleKey
+    if(o.titleKey && (title || heading(n.role)||n.role==='Title')){
       const target=title?1:!previous?0:Math.min(previous+1,Math.max(2,+n.role.slice(1)||2))
       const role=target?'H'+target:'P'
       if(role!==n.role){n.d.set(N('S'),N(role));r.headingChanges++;r.retypedTags++}
@@ -440,7 +476,7 @@ function existing(doc,tree,a,o,r){
   r.reusedTags=tree.nodes.length-r.artifacts
   r.manual.push('Existing reading order was retained. Review missing text, untagged drawings, recurring headers and table structure.')
   if(a.unread.length)r.warnings.push('Text positions could not be inspected on pages '+a.unread.join(', ')+'. Verify those pages manually.')
-  return a.texts.get(tree.nodes[Number(o.titleKey)])
+  return o.titleKey ? a.texts.get(tree.nodes[Number(o.titleKey)]) : ''
 }
 
 export async function generalPDF(doc,tree,o,progress){
@@ -456,14 +492,24 @@ export async function generalPDF(doc,tree,o,progress){
   }
   progress(.12,'Checking title, structure and page content')
   const a=analyze(doc,tree)
-  o.titleKey??=a.suggested
-  requireSafe(a.choices.some(c=>c.key===o.titleKey),'Choose the visible main heading before processing.')
+  const explicit=!!o.titleKey
+  const matched=!a.suggested && titleMatch(a.choices,o.customTitle)
+  o.titleKey=o.titleKey||matched||a.suggested
+  requireSafe(!o.titleKey||a.choices.some(c=>c.key===o.titleKey),'The selected heading changed. Reload this PDF and try again.')
   o.alts??=a.figs.map(f=>f.alt)
   requireSafe(o.artifact||a.figs.every((_,i)=>o.alts[i]?.trim()),'Add figure descriptions or confirm all figures are decorative.')
   const r={mode:'general',format:'general',pages:pages.length,existingTags:tree.nodes.length,existingTables:tree.nodes.filter(n=>n.role==='Table').length,
     h1:0,headingChanges:0,artifacts:0,tables:0,emptyCells:0,scopes:0,summaries:0,links:0,reusedTags:0,retypedTags:0,retainedMCIDs:0,
     warnings:[],manual:['Review heading choices, reading order, language, links, contrast and figures before use.'],options:{...o}}
   delete r.options.alts
+  if(!o.titleKey){
+    r.headingReview='No reliable main heading found. This draft needs a real H1 before distribution. Choose visible text and reprocess, or correct the heading in Acrobat.'
+    r.draft=true
+  }else if(!explicit && !matched && a.review){
+    const chosen=a.choices.find(c=>c.key===o.titleKey)
+    r.headingReview='Check the inferred H1 “'+chosen.label.slice(0,160)+'”. Select a different line and reprocess if needed.'
+  }
+  if(r.headingReview)r.warnings.push(r.headingReview)
   progress(.4,tree.root?'Repairing the existing tree':'Building tags from text positions')
   let title
   if(tree.root)title=existing(doc,tree,a,o,r)
@@ -493,7 +539,7 @@ export async function generalPDF(doc,tree,o,progress){
     if(next===1)r.h1++
     level=next
   }
-  requireSafe(r.h1===1,'Choose a single document title.')
+  requireSafe(r.h1===(r.draft?0:1),'The saved heading count differs from the tagging plan.')
   r.outputTags=after.nodes.length
   r.figures=after.nodes.filter(n=>n.role==='Figure').length
   for(const [i,p] of output.getPages().entries()){

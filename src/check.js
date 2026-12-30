@@ -855,7 +855,7 @@ export async function scan(input) {
     if (!h.items.some((t) => t.text.trim()) && !str(get(h.d, 'ActualText')) && !str(get(h.d, 'Alt')))
       titleText(loc(h))
   const h1n = heading.find((n) => n.role === 'H1')
-  test(elem, 'single-h1', 'Exactly one H1', 'Project', h1 === 1, 'Found ' + h1 + ' H1 tags.', known)
+  test(elem, 'single-h1', 'Exactly one H1', 'Project', h1 === 1, 'Found ' + h1 + ' H1 tags.', known || !!root)
   test(
     elem,
     'h1-text',

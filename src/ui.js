@@ -100,7 +100,6 @@ function incompatible(entry, choice) {
   if (entry.info.general) {
     if (!['general','auto'].includes(choice)) return 'Choose Auto or General for this layout.'
     if (entry.info.general.problem) return entry.info.general.problem
-    if (!entry.titleKey) return 'Select the main heading (H1) for this PDF.'
     if (!entry.artifact && entry.alts.some(text=>!text.trim())) return 'Open Review figures and add descriptions.'
     return ''
   }
@@ -208,6 +207,7 @@ function fillTitle(entry) {
 function suggestTitle(entry) {
   const format = entry.info.format
   entry.parts = entry.info.plan || entry.info.general ? null : titleParts(entry.file.name, formats[format] && format !== 'unknown' ? formats[format] : '')
+  if (entry.info.general) entry.titleKey = ''
   entry.title = entry.info.general ? '' : entry.info.plan?.title || formatTitle(entry.parts)
   if (entry === selected) fillTitle(entry)
 }
@@ -272,10 +272,16 @@ function showTitleSettings() {
   byId('main-heading').hidden = !choices
   if (choices !== shownChoices) {
     shownChoices = choices
-    titleSource.replaceChildren(new Option('Select title text…',''))
+    const auto = choices?.find(c=>c.key===general.suggested)
+    titleSource.replaceChildren(new Option(auto ? 'Auto · '+auto.label : 'Auto · Review H1 after processing',''))
     for (const c of choices || []) titleSource.add(new Option(c.label,c.key))
   }
-  titleSource.disabled = busy
+  titleSource.disabled = busy || !choices?.length
+  byId('heading-help').textContent = !choices?.length ?
+    'No title candidates found. Processing will continue with a draft for manual H1 review.' :
+    selected?.titleKey ? 'This text will become the H1. Select Auto to restore automatic detection.' :
+    general.suggested ? 'Check the suggested title against the preview. You can select another line.' :
+    'You can process now. Choose a title line if available, or review the H1 in the exported draft.'
   titleSource.value = selected?.titleKey || ''
   titleInput.placeholder = general?.title || 'Leave blank for automatic settings'
   byId('title-editor').querySelector('.title-parts').hidden = guided
@@ -337,6 +343,9 @@ function refresh() {
         (pdfUa1.identified ? 'PDF/UA-1 ID included' : 'No PDF/UA-1 ID') + ' · ' + brief
       output = modes[mode] + ' · Output ready · ' + detail + (entry.output.glyphs?.length ? ' · ' + entry.output.report.deletedGlyphs.length + '/' + entry.output.glyphs.length + ' glyphs removed' : '')
     }
+    if (!entry.output && !reason && entry.info?.general && !entry.titleKey && !entry.info.general.suggested) output = 'H1 needs review · Processing available'
+    if (entry.output?.report.draft) output = 'Draft ready · H1 required before distribution'
+    else if (entry.output?.report.headingReview) output += ' · Check inferred H1'
     if (titleChanged(entry)) output = 'Settings changed · Process again'
     else if (!output && !reason && entry.parts && choice !== 'strip' && preferences.metadata) {
       output = entry.title?.trim() ? 'Title · ' + entry.title.trim() : 'No title override'
@@ -373,7 +382,7 @@ function refresh() {
   if (general) notes.push('General keeps existing reading order. Untagged pages use top-to-bottom order. Check the selected H1, table headers and links. Glyphs are never deleted in General.')
   if (guided) notes.push('Rebuild tags uses the original reading order and fixed heading and link repairs. Only metadata and figure settings apply to those files. Editing removes original content credentials.')
   if (limited) notes.push('Limited repair keeps the existing tag tree. Turn on Reconstruct tables to repair grids, mark artifacts and correct reading order.')
-  if (!preferences.headings) notes.push('One H1 remains required even when other heading corrections are off.')
+  if (!preferences.headings && !onlyGeneral) notes.push('One H1 remains required even when other heading corrections are off.')
   byId('option-note').textContent = notes.join(' ')
   byId('option-note').hidden = !notes.length || mode() === 'strip'
   const enabled = Object.values(getOptions()).filter(Boolean).length
@@ -455,7 +464,7 @@ async function importFiles(files, folders = []) {
     byId('status').textContent = 'Inspecting file ' + (index + 1) + ' of ' + entries.length + '…'
     try {
       entry.info = await inspect(await readFile(entry.file))
-      entry.titleKey = entry.info.general?.suggested || ''
+      entry.titleKey = ''
       entry.figures = (entry.info.plan || entry.info.general)?.figs || []
       entry.alts = entry.figures.map(f=>f.alt) || []
       entry.artifact = false
@@ -867,8 +876,9 @@ function showResults(entry) {
   const { bytes, report } = entry.output
   const time = Number.isFinite(report.timeMs) ? ' · ' + (report.timeMs / 1000).toFixed(2) + ' s' : ''
   results.append(el('h3', report.limited ? 'Limited repair' : modes[report.mode]), el('p', pages(report.pages) + ' · ' + fileSize(bytes.length) + time))
+  if (report.headingReview) results.append(el('p',report.headingReview,'alert'))
   const actions = el('div', '', 'group')
-  const pdf = el('button', 'Download PDF', 'button primary')
+  const pdf = el('button', report.draft ? 'Download draft PDF' : 'Download PDF', 'button primary')
   pdf.prepend(icon('download'))
   pdf.onclick = () => download(bytes, pdfName(entry), 'application/pdf')
   const json = el('button', 'Report (.json)', 'button')
@@ -995,7 +1005,9 @@ byId('process').onclick = async () => {
   progress.hidden = true
   busy = false
   const saved = targets.filter(entry => entry.output).length
+  const drafts = targets.filter(entry=>entry.output?.report.draft).length
   byId('status').textContent = saved + ' of ' + targets.length + ' outputs ready.' +
+    (drafts ? ' '+drafts+' draft(s) need an H1. ZIP includes drafts.' : '') +
     (targets.length < queue.length ? ' ' + (queue.length - targets.length) + ' skipped.' : '') +
     (saved < targets.length ? ' See file details for errors.' : ' See Results for details.')
   if (!targets.includes(selected)) selectFile(targets[0])

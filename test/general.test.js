@@ -73,9 +73,15 @@ test('general preserves tagged content, repairs skipped headings, parent tree an
   assert.equal(output.report.scopes,1)
   assert.equal(output.report.retainedMCIDs,tree.byMC.size-3)
 })
-test('general requires a real title, rejects ambiguous grids and leaves scans for OCR',async()=>{
+test('plain titles are inferred without blocking processing, while ambiguous grids and scans still stop',async()=>{
   const plain=await sample({plain:true})
-  await assert.rejects(run(plain),/visible main heading/)
+  const result=await run(plain,{titleKey:''})
+  assert.equal(result.report.h1,1)
+  assert.match(result.report.headingReview,/Community budget/)
+  assert.equal((await load(result.bytes)).getTitle(),'Community budget')
+  const override=await run(plain,{titleKey:'0:2'})
+  assert.equal((await load(override.bytes)).getTitle(),'Milestones')
+  assert.equal(override.report.headingReview,undefined)
   assert.equal((await run(plain,{titleKey:'0:1'})).report.h1,1)
   await assert.rejects(run(await sample({ambiguous:true})),/ambiguous columns/)
   const blank=await PDFDocument.create()
@@ -94,4 +100,58 @@ test('general associates a link added after tagging with a unique text span',asy
   assert.equal(report.links,1)
   assert.equal(inspectTree(result).ann.get(String(ref)).role,'Link')
   assert.equal(name(get(annotations(result.getPage(0))[0].dict,'Contents')),'More information')
+})
+
+
+test('table-only pages export tagged drafts with no invented H1, including on a second pass',async()=>{
+  const d=await PDFDocument.create()
+  const p=d.addPage()
+  const bold=await d.embedFont(StandardFonts.HelveticaBold)
+  const body=await d.embedFont(StandardFonts.Helvetica)
+  for(const [j,row] of [['Region','Value'],['North','$30'],['East','-$40']].entries())
+    row.forEach((text,i)=>p.drawText(text,{x:55+i*200,y:681-j*20,size:12,font:j?body:bold}))
+  let input=await d.save()
+  for(const pass of [1,2]){
+    const info=await inspect(input)
+    assert.equal(info.general.problem,undefined)
+    assert.deepEqual(info.general.choices,[])
+    const {bytes,report}=await run(input,{customTitle:'Example budget',titleKey:''})
+    assert.equal(report.h1,0)
+    assert.equal(report.draft,true)
+    assert.equal(report.tables,1)
+    assert.equal(report.preflight.checks.find(c=>c.id==='single-h1').status,'issue')
+    assert.equal(report.pdfUa1.identified,false)
+    const result=await load(bytes)
+    assert.equal(result.getTitle(),'Example budget')
+    assert.deepEqual(readPage(result.getPage(0),0).runs.map(t=>t.text),
+      ['Region','Value','North','$30','East','-$40'])
+    input=bytes
+  }
+})
+
+test('a long paragraph is kept intact without inventing an H1, even for a long document',async()=>{
+  const doc=await PDFDocument.create()
+  for(let i=0;i<21;i++)doc.addPage().drawText('This page contains body text but has no visible title.',{size:10,x:55,y:700})
+  const {bytes,report}=await run(await doc.save())
+  assert.equal(report.h1,0)
+  assert.equal(report.draft,true)
+  assert.equal((await load(bytes)).getPageCount(),21)
+  const selected=await run(bytes,{titleKey:(await inspect(bytes)).general.choices[0].key})
+  assert.equal(selected.report.h1,1)
+  assert.equal(selected.report.draft,undefined)
+})
+
+test('tagged plain text with a standalone span and no title is eligible for repair',async()=>{
+  const raw=await run(await sample({plain:true}))
+  const doc=await load(raw.bytes)
+  drop(doc.getInfoDict(),'Title')
+  const tree=inspectTree(doc)
+  for(const n of tree.nodes.filter(n=>/^H[1-6]$/.test(n.role)||n.role==='P'))
+    n.d.set(N('S'),N('Span'))
+  const input=await save(doc)
+  const info=await inspect(input)
+  assert.ok(info.general.choices.some(c=>c.label.includes('Community budget')))
+  const result=await run(input)
+  assert.equal(result.report.h1,1)
+  assert.match(result.report.headingReview,/Community budget/)
 })

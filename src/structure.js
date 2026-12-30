@@ -224,7 +224,9 @@ function reconcile(doc, plan, tree, candidates, options, report) {
     )
   }
   report.h1 = headings.filter((n) => n.role === 'H1').length
-  if (report.h1 !== 1 || headings[0]?.role !== 'H1') throw Error('Could not identify a single main heading.')
+  const noTitleDraft = report.mode === 'general' && report.draft && !headings.length
+  if (!noTitleDraft && (report.h1 !== 1 || headings[0]?.role !== 'H1'))
+    throw Error('Could not identify a single main heading.')
   report.outputTags = nodes.length
   return { main, nodes, headings }
 }
@@ -576,6 +578,7 @@ export function writeStructure(doc, parsed, plan, tree, options, report) {
   if (ids.length) root.set(N('IDTree'), makeTree(ctx, ids, true))
   doc.catalog.set(N('StructTreeRoot'), rootRef)
   doc.catalog.set(N('MarkInfo'), ctx.obj({ Marked: true }))
+  if (!headings.length) return ''
   if (options.metadata) bookmarks(doc, headings, report)
   return headings[0].items
     .map((t) => t.text.trim())
