@@ -33,7 +33,7 @@ function validateActions(doc) {
     }
     if(!raw(x,'AA'))continue
     const aa=get(x,'AA')
-    requireForm(isWidget(x) && aa instanceof PDFDict,action)
+    requireForm((isWidget(x)||raw(x,'FT')) && aa instanceof PDFDict,action)
     for(const [k,v] of aa.entries()){
       const d=ctx.lookup(v)
       requireForm(d instanceof PDFDict && name(get(d,'S'))==='JavaScript' &&
@@ -56,19 +56,34 @@ export function checkFields(doc){
   requireForm(!get(acro,'SigFlags')?.asNumber?.(),signature)
   validateActions(doc)
   requireForm(get(doc.catalog,'StructTreeRoot'),'Interactive forms need an existing tag tree. Auto-tag an unsigned copy in Acrobat first.')
-  const widgets=new Map(), snapshot=[String(acro),fields.map(String)]
+  const widgets=new Map(), snapshot=[String(acro),fields.map(String)], indexed=new Map(), visited=new Set()
+  function visit(ref,ft,label,depth){
+    const d=doc.context.lookup(ref)
+    requireForm(ref instanceof PDFRef && d instanceof PDFDict && !visited.has(ref) && depth<64,
+      'Broken or circular interactive field hierarchy. Repair the field index in Acrobat.')
+    visited.add(ref)
+    ft=name(get(d,'FT'))||ft
+    label=name(get(d,'TU'))?.trim()||label
+    requireForm(!raw(d,'A'),action)
+    const children=list(get(d,'Kids'))
+    if(children.length){
+      snapshot.push([String(ref),String(d)])
+      children.forEach(k=>visit(k,ft,label,depth+1))
+    }else if(isWidget(d))indexed.set(ref,{ft,label})
+  }
+  fields.forEach(k=>visit(k,null,null,0))
+  let missing=0
   for(const page of doc.getPages())for(const {ref,dict} of annotations(page)){
     if(!isWidget(dict))continue
-    requireForm(ref instanceof PDFRef && !widgets.has(ref) && !raw(dict,'Kids') && !raw(dict,'Parent') &&
-      ['Btn','Tx','Ch'].includes(name(get(dict,'FT'))),'This interactive form has grouped or unsupported fields. Review its field hierarchy in Acrobat.')
-    requireForm(name(get(dict,'TU'))?.trim(),'A form field needs an accessible tooltip in Acrobat.')
+    const field=indexed.get(ref)
+    requireForm(field && !widgets.has(ref) && ['Btn','Tx','Ch'].includes(field.ft),
+      'A page widget is duplicated, unsupported or missing from the interactive field index.')
+    if(!field.label)missing++
     widgets.set(ref,page.ref)
     snapshot.push([String(page.ref),String(ref),dict.entries().filter(([k])=>name(k)!=='StructParent')
       .map(([k,v])=>[String(k),String(v),name(k)==='P'?'':String(doc.context.lookup(v))])])
   }
-  requireForm(fields.length===widgets.size && new Set(fields).size===fields.length && fields.every(k=>widgets.has(k)),
-    'The interactive field list and page controls disagree. Check the form in Acrobat.')
-  return {widgets,snapshot:JSON.stringify(snapshot)}
+  return {widgets,missing,unplaced:indexed.size-widgets.size,snapshot:JSON.stringify(snapshot)}
 }
 
 function repairLists(ctx,tree){
@@ -112,33 +127,74 @@ export function repairForms(doc,tree,fields,r,o){
   r.widgets=0
   r.staleControls=0
   r.splitControls=0
+  if(fields.missing)r.warnings.push(fields.missing+' controls lack tooltips. Add meaningful descriptions in Acrobat before distribution.')
+  if(fields.unplaced)r.warnings.push(fields.unplaced+' indexed widgets are absent from page annotations. Check the field list in Acrobat.')
+  r.newForms=0
+  function attach(ref,parent){
+    const page=fields.widgets.get(ref)
+    seen.add(ref)
+    r.newForms++
+    return ctx.register(ctx.obj({Type:'StructElem',S:'Form',P:parent,Pg:page,K:{Type:'OBJR',Obj:ref,Pg:page}}))
+  }
   for(const n of tree.nodes){
-    if(n.role!=='Form')continue
-    requireForm(n.parent && n.ref instanceof PDFRef,'A form tag needs an indirect parent.')
-    const refs=[]
-    for(const k of kids(n.d)){
+    const items=kids(n.d)
+    const targets=items.map(k=>{
       const obj=ctx.lookup(k)
-      requireForm(obj instanceof PDFDict && name(get(obj,'Type'))==='OBJR' &&
-        get(obj,'Obj') instanceof PDFDict && isWidget(get(obj,'Obj')),'Mixed field content needs manual review.')
-      const ref=raw(obj,'Obj'), page=fields.widgets.get(ref)
-      if(!page){r.staleControls++;continue}
-      requireForm(!seen.has(ref),'A form control has multiple owners. Check its reading order.')
+      if(!(obj instanceof PDFDict) || name(get(obj,'Type'))!=='OBJR')return null
+      const target=get(obj,'Obj')
+      return target instanceof PDFDict && isWidget(target)?raw(obj,'Obj'):null
+    })
+    const simple=n.role==='Form' && targets.every(Boolean) && n.parent
+    if(n.role!=='Form' && !targets.some(Boolean))continue
+    const refs=[]
+    for(const [i,k] of items.entries()){
+      const ref=targets[i]
+      if(!ref){refs.push(k);continue}
+      const page=fields.widgets.get(ref)
+      if(!page || seen.has(ref)){r.staleControls++;continue}
+      if(!simple){refs.push(attach(ref,n.ref));continue}
       seen.add(ref)
       const d=refs.length?ctx.obj({Type:'StructElem',S:'Form',P:n.parent.ref}):n.d
-      obj.set(N('Pg'),page)
+      ctx.lookup(k).set(N('Pg'),page)
       d.set(N('Pg'),page)
       d.set(N('K'),k)
       if(refs.length)r.splitControls++
       refs.push(d===n.d?n.ref:ctx.register(d))
     }
-    if(!refs.length)requireForm(!raw(n.d,'ActualText') && !raw(n.d,'Alt'),'A disconnected form tag contains replacement text. Check the original form.')
-    changes.set(n.ref,refs)
+    if(simple && (refs.length || (!raw(n.d,'ActualText')&&!raw(n.d,'Alt'))))changes.set(n.ref,refs)
+    else{
+      if(n.role==='Form'){n.d.set(N('S'),N('Div'));r.retypedTags++}
+      n.d.set(N('K'),ctx.obj(refs))
+    }
   }
-  requireForm(seen.size===fields.widgets.size,'A live field has no form tag. Auto-tag the fields in Acrobat and retry.')
   for(const n of tree.nodes){
     const items=kids(n.d)
     if(items.some(k=>changes.has(k)))n.d.set(N('K'),ctx.obj(items.flatMap(k=>changes.get(k)??[k])))
   }
+  // Keep existing positions. Place unowned widgets before later page content
+  // using the original page annotation order.
+  const container=tree.nodes.find(n=>!n.parent && n.role==='Document')
+  const parent=container?.ref||ctx.getObjectRef(tree.root)
+  const holder=container?.d||tree.root
+  let recovered=0
+  for(const page of doc.getPages()){
+    const missing=annotations(page).filter(({ref})=>fields.widgets.has(ref)&&!seen.has(ref))
+    if(!missing.length)continue
+    const pageIndex=doc.getPages().indexOf(page)
+    const items=kids(holder)
+    const positions=new Map()
+    for(const n of tree.nodes){
+      if(!n.ids.length)continue
+      let top=n
+      while(top.parent && top.parent!==container)top=top.parent
+      if(!positions.has(top.ref))positions.set(top.ref,Number(n.ids[0].split(':')[0]))
+    }
+    const next=items.findIndex(k=>positions.get(k)>pageIndex)
+    items.splice(next<0?items.length:next,0,...missing.map(({ref})=>attach(ref,parent)))
+    holder.set(N('K'),ctx.obj(items))
+    recovered+=missing.length
+  }
+  if(recovered)r.warnings.push(recovered+' widgets had no tag. Verify their placement and keyboard order in the repaired document.')
   const normalized=inspectTree(doc)
   repairLists(ctx,normalized)
   if(o.tables)contactLayout(ctx,normalized,r)

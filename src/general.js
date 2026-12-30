@@ -306,11 +306,90 @@ function tableValue(ctx,n,key,v){
   if(!prev)kept.push(updated)
   n.d.set(N('A'),kept.length===1?kept[0]:ctx.obj(kept))
 }
+// Fill gaps only after accounting for spanning cells. When the header and
+// values have coordinates, use those to detect interior empty columns.
+function regularize(ctx,rows,a,r){
+  if(rows.length<2 || !rows[0].kids.length)return
+  const spans=(n,k)=>value(attrs(ctx,n).find(d=>raw(d,k)),k)??1
+  const cols=n=>spans(n,'ColSpan'), height=n=>spans(n,'RowSpan')
+  const head=rows[0].kids
+  if(rows.some(row=>row.ids.length || row.kids.some(n=>!['TH','TD'].includes(n.role) ||
+    raw(n.d,'C') ||
+    [cols(n),height(n)].some(v=>!Number.isInteger(v)||v<1||v>512))))return
+  const width=head.reduce((s,n)=>s+cols(n),0)
+  if(width>512 || width*rows.length>100000)return
+  const until=Array(width).fill(0), plans=[]
+  function left(n){
+    const runs=n.ids.flatMap(k=>a.runs.get(k)||[])
+    return runs.length?Math.min(...runs.map(t=>t.x)):undefined
+  }
+  const anchors=head.map(left)
+  const aligned=head.length===width && anchors.every((x,i)=>Number.isFinite(x)&&(!i||x>anchors[i-1]+10))
+  for(const [i,row] of rows.entries()){
+    const cells=row.kids
+    const count=cells.reduce((s,c)=>s+cols(c),0)+until.filter(end=>end>i).length
+    const items=[]
+    let x=0
+    if(count>width || list(get(row.d,'K')).length!==cells.length)return
+    for(const cell of cells){
+      while(until[x]>i)x++
+      if(count<width && aligned && cols(cell)===1 && Number.isFinite(left(cell))){
+        const col=anchors.findLastIndex(v=>v<=left(cell)+4)
+        if(col<x || until[col]>i)return
+        while(x<col){if(until[x]<=i)items.push(null);x++}
+      }
+      items.push(cell)
+      for(let j=0;j<cols(cell);j++,x++){
+        if(x>=width || until[x]>i || i+height(cell)>rows.length)return
+        until[x]=i+height(cell)
+      }
+    }
+    for(;x<width;x++)if(until[x]<=i)items.push(null)
+    if(items.includes(null))plans.push({row,items})
+  }
+  for(const {row,items} of plans){
+    row.kids=items.map(cell=>{
+      if(cell)return cell
+      const d=ctx.obj({Type:'StructElem',S:'TD',P:row.ref})
+      r.emptyCells++
+      return {d,role:'TD',ref:ctx.register(d),parent:row,kids:[],ids:[]}
+    })
+    row.d.set(N('K'),ctx.obj(row.kids.map(c=>c.ref)))
+  }
+  if(plans.length)r.manual.push('Table '+r.tables+' — check blank cell positions in '+plans.length+' repaired rows against the page.')
+}
+
+// Enclose only drawing instructions, never a text or image operation.
+// An existing artifact or semantic marked-content sequence takes precedence.
+function artifactPaths(code,r){
+  const stack=[]
+  let begin=-1,last=0,out=''
+  for(const {op,start,end,args} of operators(code)){
+    if(op==='BMC'||op==='BDC'){
+      stack.push(stack.at(-1)||args[0]?.raw==='/Artifact'||op==='BDC'||['/Figure','/Formula'].includes(args[0]?.raw))
+      begin=-1
+      continue
+    }
+    if(op==='EMC'){stack.pop();begin=-1;continue}
+    if(stack.at(-1))continue
+    if(['m','re'].includes(op)){if(begin<0)begin=start;continue}
+    if(['l','c','v','y','h','W','W*'].includes(op))continue
+    if(begin>=0 && ['S','s','f','F','f*','B','B*','b','b*'].includes(op)){
+      out+=code.slice(last,begin)+'/Artifact << /Type /Layout >> BDC\n'+code.slice(begin,end)+'\nEMC\n'
+      last=end
+      r.artifacts++
+      r.pathArtifacts=(r.pathArtifacts||0)+1
+    }
+    begin=-1
+  }
+  return last?out+code.slice(last):code
+}
 function repairTables(doc,tree,a,o,r){
   const ctx=doc.context
   for(const table of tree.nodes.filter(n=>n.role==='Table')){
     r.tables++
     const rows=table.kids.flatMap(n=>['THead','TBody','TFoot'].includes(n.role)?n.kids:n.role==='TR'?[n]:[])
+    if(o.tables)regularize(ctx,rows,a,r)
     const fields=rows[0]?.kids||[]
     const caption=table.kids.find(n=>n.role==='Caption')
     const grid=fields.length>1 && rows.length>1 && rows.every(row=>row.kids.length===fields.length &&
@@ -429,7 +508,9 @@ function existing(doc,tree,a,o,r){
         pos=end
       }
     }
-    if(pos)p.node.set(N('Contents'),ctx.register(ctx.flateStream(bin(out+code.slice(pos)))))
+    const marked=pos?out+code.slice(pos):code
+    const revised=o.decorative?artifactPaths(marked,r):marked
+    if(revised!==code)p.node.set(N('Contents'),ctx.register(ctx.flateStream(bin(revised))))
     p.node.set(N('Tabs'),N('S'))
     p.node.set(N('StructParents'),ctx.obj(i))
   }
@@ -481,7 +562,8 @@ function existing(doc,tree,a,o,r){
   tree.root.set(N('ParentTreeNextKey'),ctx.obj(next))
   doc.catalog.set(N('MarkInfo'),ctx.obj({Marked:true}))
   r.retainedMCIDs=used.size-removed.size
-  r.reusedTags=tree.nodes.length-r.artifacts
+  r.reusedTags=Math.max(0,Math.min(r.existingTags,tree.nodes.length-removed.size-(r.newForms||0)-(r.splitControls||0)))
+  if(r.pathArtifacts)r.manual.push("Verify that the newly artifacted paths are decorative, especially charts or outlined symbols.")
   r.manual.push('Existing reading order was retained. Review missing text, untagged drawings, recurring headers and table structure.')
   if(a.unread.length)r.warnings.push('Text positions could not be inspected on pages '+a.unread.join(', ')+'. Verify those pages manually.')
   return o.titleKey ? a.texts.get(tree.nodes[Number(o.titleKey)]) : ''

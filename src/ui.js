@@ -156,6 +156,10 @@ function failureCategory(error) {
   if (/attachment|embedded file|associated file/i.test(error)) return 'Attachment'
   if (/signed|signature|certification/i.test(error)) return 'Signature or certification'
   if (/PDF action/i.test(error)) return 'Unsupported action'
+  if (/nested page form/i.test(error)) return 'Nested marked content'
+  if (/widget.*index|field hierarchy/i.test(error)) return 'Widget and field index mismatch'
+  if (/exported fields/i.test(error)) return 'Field preservation check'
+  if (/complex list/i.test(error)) return 'Form list order'
   if (/form|field|widget/i.test(error)) return 'Form structure'
   if (/font|glyph|encoding|unicode|\bCID\b|two-byte/i.test(error)) return 'Font or encoding'
   if (/limit|memory|minutes/i.test(error)) return 'Processing limit'
@@ -934,7 +938,8 @@ function showResults(entry) {
   if (report.mode === 'general') {
     labels.tables = report.existingTags ? 'Existing tables reviewed' : 'Tables created'
     labels.figures = 'Figures retained'
-    if (report.existingTags) delete labels.emptyCells
+    if (report.existingTags && !report.emptyCells) delete labels.emptyCells
+    if (report.pathArtifacts) labels.pathArtifacts = "Drawing paths artifacted"
   }
   if (report.mode === 'repair') {
     labels.existingTables = 'Original tables'
@@ -942,6 +947,7 @@ function showResults(entry) {
   }
   if (report.widgets) {
     labels.widgets = 'Form controls verified'
+    labels.newForms = "New form tags"
     labels.staleControls = 'Obsolete field references removed'
     labels.splitControls = 'Grouped field tags separated'
   }

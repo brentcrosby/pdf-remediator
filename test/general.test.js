@@ -202,5 +202,65 @@ test('unsupported actions and signature markers still stop export',async()=>{
     (d,c)=>d.set(N('A'),c.obj({S:'JavaScript',JS:PDFString.of('extra();')}))
   ])await assert.rejects(run(await fillable(change)),/unsupported PDF action/)
   await assert.rejects(run(await fillable(d=>d.set(N('FT'),N('Sig')))),/signature/)
-  await assert.rejects(run(await fillable(d=>drop(d,'TU'))),/tooltip/)
+  assert.ok((await run(await fillable(d=>drop(d,'TU')))).report.warnings.some(s=>s.includes('tooltip')))
+})
+
+test('recovers missing widget tags and preserves hierarchical fields with inherited labels',async()=>{
+  const doc=await load(await fillable()),ctx=doc.context,tree=inspectTree(doc)
+  const grouped=tree.nodes.find(n=>n.role==='Form')
+  grouped.d.set(N('S'),N('Span'))
+  const items=get(grouped.d,'K')
+  items.remove(1)
+  const acro=get(doc.catalog,'AcroForm'), fields=get(acro,'Fields')
+  const widget=fields.lookup(0)
+  const parent=ctx.register(ctx.obj({T:get(widget,'T'),TU:get(widget,'TU'),FT:'Tx',Kids:[fields.get(0)]}))
+  drop(widget,'FT','TU','T')
+  widget.set(N('Parent'),parent)
+  fields.set(0,parent)
+  const result=await run(await save(doc))
+  const output=await load(result.bytes), after=inspectTree(output)
+  assert.equal(result.report.newForms,2)
+  assert.equal(result.report.widgets,2)
+  assert.ok(Object.values(after.problems).every(v=>!v))
+  for(const {ref} of annotations(output.getPage(0)))assert.equal(after.ann.get(String(ref)).role,'Form')
+})
+
+test('repairs a missing interior blank and artifacts an exposed path without changing text',async()=>{
+  const doc=await load((await run(await sample({link:false}))).bytes),ctx=doc.context
+  const tree=inspectTree(doc), row=tree.nodes.find(n=>n.role==='Table').kids[2]
+  get(row.d,'K').remove(1)
+  const p=doc.getPage(0)
+  p.node.addContentStream(ctx.register(ctx.flateStream('q 10 10 m 200 10 l S Q')))
+  const result=await run(await save(doc))
+  const output=await load(result.bytes),after=inspectTree(output)
+  const cells=after.nodes.find(n=>n.role==='Table').kids[2].kids
+  assert.equal(cells.length,3)
+  assert.deepEqual(cells.map(c=>c.ids.length),[1,0,1])
+  assert.equal(result.report.emptyCells,1)
+  assert.equal(result.report.pathArtifacts,1)
+  assert.ok(readPage(output.getPage(0),0).paint.every(t=>t.artifact))
+  assert.equal((await run(result.bytes)).report.pathArtifacts,undefined)
+})
+
+test('multiple widgets sharing one inherited field remain distinct, even without original widget tags',async()=>{
+  const doc=await load(await fillable()),ctx=doc.context,tree=inspectTree(doc)
+  const form=tree.nodes.find(n=>n.role==='Form')
+  drop(form.d,'K')
+  const acro=get(doc.catalog,'AcroForm'), fields=get(acro,'Fields')
+  const parent=ctx.register(ctx.obj({FT:'Tx',T:PDFString.of('Total'),TU:PDFString.of('Total amount'),
+    V:PDFString.of('17.56'),Kids:fields,AA:get(fields.lookup(0),'AA')}))
+  for(let i=0;i<2;i++){
+    const widget=fields.lookup(i)
+    drop(widget,'FT','T','V','TU','AA')
+    widget.set(N('Parent'),parent)
+  }
+  acro.set(N('Fields'),ctx.obj([parent]))
+  const result=await run(await save(doc))
+  const output=await load(result.bytes),after=inspectTree(output)
+  assert.equal(result.report.widgets,2)
+  assert.equal(result.report.newForms,2)
+  const controls=annotations(output.getPage(0))
+  assert.equal(new Set(controls.map(w=>after.ann.get(String(w.ref)).ref)).size,2)
+  for(const {dict} of controls)assert.equal(name(get(get(dict,'Parent'),'V')),'17.56')
+  assert.ok(Object.values(after.problems).every(v=>!v))
 })

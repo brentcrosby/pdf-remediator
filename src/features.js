@@ -27,6 +27,7 @@ export function features(doc) {
   const af = get(c, 'AF'), embedded = get(get(c, 'Names'), 'EmbeddedFiles')
   const names = fileTree(ctx, embedded)
   const files = [], forms = [], groups = []
+  let widgets = 0, grouped = 0
   let signature = !!get(c, 'Perms'), fieldActions = false, composite = false, active = false, actual = false
   for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
     const d = obj instanceof PDFStream ? obj.dict : obj
@@ -36,7 +37,11 @@ export function features(doc) {
     if (sub === '/Form' && obj instanceof PDFStream) forms.push([ref, obj])
     if (type === '/OCG' || type === '/OCMD') groups.push([ref, d])
     if (sub === '/Type0') composite = true
-    if (sub === '/Widget' && raw(d,'AA')) fieldActions = true
+    if (sub === '/Widget') {
+      widgets++
+      if (raw(d,'Parent')) grouped++
+    }
+    if ((sub === '/Widget' || raw(d,'FT')) && raw(d,'AA')) fieldActions = true
     if (type === '/Sig' || type === '/DocTimeStamp' || raw(d,'ByteRange') || String(get(d,'FT')) === '/Sig') signature = true
     if (signature || ['/JavaScript', '/Launch', '/GoToE'].includes(String(get(d, 'S')))) active = true
     if (raw(d, 'ActualText') && raw(d, 'S')) actual = true
@@ -51,7 +56,7 @@ export function features(doc) {
   if (af && !associated) empty.push('AF')
   if (embedded && names === 0) empty.push('EmbeddedFiles')
   return { oc, layers, groups, collection, portfolio, af, associated, embedded, names, files, hasFiles,
-    forms, composite, active, actual, empty, signature, fieldActions }
+    forms, composite, active, actual, empty, signature, fieldActions, widgets, grouped }
 }
 
 export function diagnostics(doc, tree, format) {
@@ -59,7 +64,7 @@ export function diagnostics(doc, tree, format) {
   const label = format === 'unknown' ? 'General layout' : 'Layout recognized'
   const state = (value, used) => !value ? 'absent' : used ? 'present' : 'empty'
   return [
-    'PDF Remediator v0.10.0 · ' + label + ' · ' + (tree.root ? 'tag tree present' : 'untagged'),
+    'PDF Remediator v0.11.0 · ' + label + ' · ' + (tree.root ? 'tag tree present' : 'untagged'),
     'Layer settings (OCProperties) · ' + state(f.oc, f.layers || f.groups.length) +
       (f.oc ? ' · ' + f.layers + ' listed groups' : ''),
     'Portfolio (Collection) · ' + state(f.collection, f.portfolio),
@@ -69,6 +74,7 @@ export function diagnostics(doc, tree, format) {
     'Page and appearance streams · ' + f.forms.length + ' · Composite fonts · ' + (f.composite ? 'yes' : 'no'),
     'Interactive fields · ' + (list(get(form, 'Fields')).length || !!get(form, 'XFA') ? 'yes' : 'no') +
       ' · Field actions · ' + (f.fieldActions ? 'yes' : 'no'),
+    'Widget objects · ' + f.widgets + ' · With parent fields · ' + f.grouped,
     'Signature field or certification markers · ' + (f.signature ? 'detected' : 'none detected'),
     'Tag replacement text · ' + (f.actual ? 'yes' : 'no')
   ]
